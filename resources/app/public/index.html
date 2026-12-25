@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#131319">
+  <title>Subtexto — Editor de subtítulos</title>
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/studio.css">
+  <script type="module" src="/studio.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="/" class="brand" aria-label="Subtexto, inicio">
+        <img src="/assets/icon.svg" alt="" width="35" height="35">
+        <span>Subtexto<span class="brand-dot">.</span></span>
+      </a>
+      <div class="project-top">
+        <i data-icon="folder" aria-hidden="true"></i>
+        <input id="project-name" aria-label="Nombre del proyecto" maxlength="80" spellcheck="false">
+        <button id="rename-project" class="icon-btn tiny" type="button" title="Renombrar proyecto" aria-label="Renombrar proyecto"><i data-icon="edit"></i></button>
+      </div>
+      <div class="top-actions">
+        <button id="import-button" class="button secondary" type="button"><i data-icon="upload"></i><span>Importar video</span></button>
+        <button id="export-button" class="button primary" type="button"><i data-icon="download"></i><span>Exportar</span></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace" id="workspace">
+    <div class="workspace-heading">
+      <div>
+        <h1>Editor de subtítulos</h1>
+        <p>Genera, edita y sincroniza los subtítulos de tu video.</p>
+      </div>
+      <div class="save-status" id="save-status"><span></span> Cambios guardados</div>
+    </div>
+    <div class="editor-grid">
+      <section class="card preview-card" aria-label="Vista previa del video">
+        <header class="panel-header">
+          <div class="panel-title"><i data-icon="monitor"></i><h2>Vista previa</h2></div>
+          <div class="preview-actions">
+            <button id="fullscreen" class="icon-btn" type="button" title="Pantalla completa" aria-label="Pantalla completa"><i data-icon="maximize"></i></button>
+          </div>
+        </header>
+        <div class="media-stage" id="media-stage">
+          <div class="screen" id="screen" tabindex="0" role="group" aria-label="Reproductor de video">
+            <video id="video" preload="auto" playsinline></video>
+            <div id="caption-overlay" class="caption-overlay" hidden><span></span></div>
+          </div>
+          <div class="ratio" id="video-ratio">16:9</div>
+        </div>
+        <div class="playback">
+          <div class="playback-main">
+            <button id="play" class="play-btn" type="button" title="Reproducir (Espacio)" aria-label="Reproducir"><i data-icon="play"></i></button>
+            <button id="rewind" class="icon-btn" type="button" title="Retroceder 5 segundos" aria-label="Retroceder 5 segundos"><i data-icon="rewind"></i></button>
+            <button id="forward" class="icon-btn" type="button" title="Avanzar 5 segundos" aria-label="Avanzar 5 segundos"><i data-icon="forward"></i></button>
+            <div class="time-status"><span id="current-time">00:00.0</span><span class="time-slash">/</span><span id="duration">00:00.0</span></div>
+          </div>
+          <label class="seek" title="Posición en el video"><input id="seek" type="range" aria-label="Posición en el video" min="0" max="1" step="0.01" value="0"></label>
+          <div class="playback-options">
+            <button id="mute" class="icon-btn" type="button" title="Silenciar" aria-label="Silenciar"><i data-icon="volume"></i></button>
+            <button id="toggle-captions" class="icon-btn caption-toggle" type="button" title="Mostrar u ocultar subtítulos" aria-label="Mostrar subtítulos" aria-pressed="true"><i data-icon="captions"></i></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card inspector" aria-label="Controles de subtítulos">
+        <div class="tabs" role="tablist" aria-label="Controles de subtítulos">
+          <button id="transcript-tab" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="transcript-panel"><i data-icon="text"></i> Subtítulos</button>
+          <button id="style-tab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="style-panel"><i data-icon="palette"></i> Estilo</button>
+        </div>
+        <div id="transcript-panel" class="tab-panel" role="tabpanel" aria-labelledby="transcript-tab">
+          <div class="transcript-header">
+            <div class="transcript-title"><h2>Transcripción</h2><span class="count" id="caption-count">0</span></div>
+            <button id="generate" class="button generate" type="button"><i data-icon="sparkles"></i> Generar subtítulos</button>
+          </div>
+          <div class="language-row">
+            <label for="language"><i data-icon="globe"></i> Idioma del video</label>
+            <div class="select-shell"><select id="language"><option value="es">Español</option><option value="auto">Detectar automáticamente</option><option value="en">Inglés</option><option value="pt">Portugués</option><option value="fr">Francés</option><option value="it">Italiano</option><option value="de">Alemán</option></select><i data-icon="chevron"></i></div>
+          </div>
+          <div id="task-progress" class="task-progress" hidden>
+            <div><span id="task-label" aria-live="polite">Preparando reconocimiento…</span><button id="cancel-task" class="icon-btn tiny" type="button" title="Cancelar reconocimiento" aria-label="Cancelar reconocimiento"><i data-icon="close"></i></button></div>
+            <progress id="task-bar" max="100"></progress>
+          </div>
+          <div id="caption-list" class="caption-list" role="list" aria-label="Segmentos de subtítulos"></div>
+          <div class="inspector-footer">
+            <button id="add-caption" class="button plain" type="button"><i data-icon="plus"></i> Añadir subtítulo</button>
+            <span>Texto y tiempos editables</span>
+          </div>
+        </div>
+        <div id="style-panel" class="tab-panel style-panel" role="tabpanel" aria-labelledby="style-tab" hidden>
+          <h2>Estilo del subtítulo</h2>
+          <div class="style-scroll">
+            <fieldset class="style-section">
+              <legend>Diseños</legend>
+              <div class="presets" id="presets">
+                <button class="preset" data-preset="classic" type="button"><span class="sample sample-classic">Subtexto</span><span>Clásico</span></button>
+                <button class="preset" data-preset="box" type="button"><span class="sample sample-box"><b>Subtexto</b></span><span>Con fondo</span></button>
+              </div>
+            </fieldset>
+            <div class="style-section">
+              <label class="style-label" for="caption-size">Tamaño <output id="size-value"></output></label>
+              <input id="caption-size" type="range" min="3" max="9" step="0.25" aria-label="Tamaño del texto">
+            </div>
+            <div class="style-section style-bottom">
+              <label class="style-label" for="caption-position">Posición</label>
+              <div class="select-shell"><select id="caption-position"><option value="bottom">Abajo</option><option value="middle">Centro</option><option value="top">Arriba</option></select><i data-icon="chevron"></i></div>
+            </div>
+          </div>
+          <div class="inspector-footer">
+            <button id="reset-style" class="button plain" type="button"><i data-icon="undo"></i> Restablecer estilo</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card timeline-card" aria-label="Línea de tiempo">
+        <header class="panel-header timeline-header">
+          <div class="panel-title"><i data-icon="timeline"></i><h2>Línea de tiempo</h2><span class="timeline-time" id="timeline-time">00:00.0</span></div>
+          <div class="timeline-tools">
+            <div class="history"><button id="undo" class="icon-btn" type="button" title="Deshacer (Ctrl+Z)" aria-label="Deshacer"><i data-icon="undo"></i></button><button id="redo" class="icon-btn" type="button" title="Rehacer (Ctrl+Mayús+Z)" aria-label="Rehacer"><i data-icon="redo"></i></button></div>
+            <div class="zoom"><button id="zoom-out" class="icon-btn" type="button" title="Alejar" aria-label="Alejar"><i data-icon="minus"></i></button><input id="zoom" type="range" min="1" max="5" step="0.25" value="1" aria-label="Zoom de la línea de tiempo"><button id="zoom-in" class="icon-btn" type="button" title="Acercar" aria-label="Acercar"><i data-icon="plus"></i></button><button id="fit-timeline" class="icon-btn" type="button" title="Ajustar a la duración" aria-label="Ajustar la línea de tiempo"><i data-icon="fit"></i></button></div>
+          </div>
+        </header>
+        <div class="timeline-body">
+          <div class="lane-labels" aria-hidden="true">
+            <div class="ruler-label"></div>
+            <div><i data-icon="captions"></i> Subtítulos</div>
+            <div><i data-icon="film"></i> Video</div>
+            <div><i data-icon="audio"></i> Audio</div>
+          </div>
+          <div id="timeline-scroll" class="timeline-scroll">
+            <div class="timeline-inner" id="timeline-inner">
+              <div class="ruler" id="ruler"></div>
+              <div class="caption-lane timeline-lane" id="caption-lane"></div>
+              <div class="video-lane timeline-lane"><div id="filmstrip" class="filmstrip"></div><span id="film-name"></span></div>
+              <div class="audio-lane timeline-lane"><canvas id="waveform" aria-label="Forma de onda del audio"></canvas></div>
+              <div id="playhead" class="playhead" aria-hidden="true"><b></b></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <footer class="workspace-footer">
+      <div id="source-label"><i data-icon="film"></i><span>Clip de ejemplo</span></div>
+      <div class="footer-actions">
+        <a id="download-windows" class="button plain" href="/descargar/windows" download hidden><i data-icon="download"></i> Descargar para Windows</a>
+        <button id="shortcuts" class="button plain" type="button"><i data-icon="keyboard"></i> Atajos de teclado</button>
+      </div>
+    </footer>
+  </main>
+
+  <input id="video-input" type="file" accept="video/*,.mov,.mkv,.avi,.mpg,.mpeg,.mts,.m4v,.ogv" hidden>
+  <div id="drop-overlay" class="drop-overlay" hidden><i data-icon="upload"></i><strong>Suelta tu video aquí</strong><span>MP4, MOV, WebM y más</span></div>
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <dialog id="export-dialog" class="dialog">
+    <div class="dialog-header"><div class="dialog-icon"><i data-icon="download"></i></div><button class="icon-btn" data-close="export-dialog" type="button" aria-label="Cerrar"><i data-icon="close"></i></button></div>
+    <h2>Exportar proyecto</h2>
+    <p>Elige el formato de descarga.</p>
+    <fieldset class="export-options">
+      <legend class="sr-only">Formato de exportación</legend>
+      <label><input type="radio" name="format" value="mp4" checked><i data-icon="film"></i><span><b>Video MP4</b><small>Subtítulos integrados en el video</small></span></label>
+      <label><input type="radio" name="format" value="srt"><i data-icon="captions"></i><span><b>Archivo SRT</b><small>Texto y tiempos para otros editores</small></span></label>
+    </fieldset>
+    <div class="export-progress" id="export-progress" hidden><span id="export-status" role="status"></span><progress id="export-bar" max="100"></progress></div>
+    <div class="dialog-actions"><button id="export-cancel" class="button secondary" data-close="export-dialog" type="button">Cancelar</button><button id="export-confirm" class="button primary" type="button"><i data-icon="download"></i> Exportar</button></div>
+  </dialog>
+
+  <dialog id="shortcut-dialog" class="dialog">
+    <div class="dialog-header"><div class="dialog-icon"><i data-icon="keyboard"></i></div><button class="icon-btn" data-close="shortcut-dialog" type="button" aria-label="Cerrar"><i data-icon="close"></i></button></div>
+    <h2>Atajos de teclado</h2>
+    <dl class="shortcut-list">
+      <div><dt>Reproducir o pausar</dt><dd><kbd>Espacio</kbd></dd></div>
+      <div><dt>Mover 1 segundo</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd></div>
+      <div><dt>Deshacer</dt><dd><kbd>Ctrl</kbd> + <kbd>Z</kbd></dd></div>
+      <div><dt>Rehacer</dt><dd><kbd>Ctrl</kbd> + <kbd>Mayús</kbd> + <kbd>Z</kbd></dd></div>
+    </dl>
+    <div class="dialog-actions"><button class="button secondary" data-close="shortcut-dialog" type="button">Cerrar</button></div>
+  </dialog>
+
+  <dialog id="confirm-dialog" class="dialog">
+    <div class="dialog-header"><div class="dialog-icon"><i data-icon="sparkles"></i></div><button class="icon-btn" id="confirm-close" type="button" aria-label="Cerrar"><i data-icon="close"></i></button></div>
+    <h2>¿Generar subtítulos de nuevo?</h2>
+    <p>La transcripción automática reemplazará los subtítulos actuales. Puedes recuperarlos con Deshacer.</p>
+    <div class="dialog-actions"><button id="confirm-cancel" class="button secondary" type="button">Cancelar</button><button id="confirm-generate" class="button primary" type="button">Generar subtítulos</button></div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,984 @@
+const icons = {
+  folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  edit: '<path d="m16 4 4 4M4 20l4.2-.9L20 7.3 16.7 4 4.9 15.8z"/>',
+  upload: '<path d="M12 15V3m-4 4 4-4 4 4M4 13v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/>',
+  download: '<path d="M12 3v12m-4-4 4 4 4-4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+  monitor: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>',
+  maximize: '<path d="M8 4H4v4m12-4h4v4m0 8v4h-4M4 16v4h4"/>',
+  minimize: '<path d="M4 8h4V4m12 4h-4V4m4 12h-4v4M4 16h4v4"/>',
+  play: '<path d="M8 5.5v13l10-6.5z" fill="currentColor" stroke-linejoin="round"/>',
+  pause: '<path d="M9 5v14m6-14v14" stroke-width="3"/>',
+  rewind: '<path d="M4 9a8 8 0 1 1-1 6m1-6V4m0 5h5"/><path d="M14 9h-4v3h2.5a1.5 1.5 0 0 1 0 3H10" stroke-width="1.35"/>',
+  forward: '<path d="M20 9a8 8 0 1 0 1 6m-1-6V4m0 5h-5"/><path d="M14 9h-4v3h2.5a1.5 1.5 0 0 1 0 3H10" stroke-width="1.35"/>',
+  volume: '<path d="M3 9v6h4l5 4V5L7 9zM16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>',
+  muted: '<path d="M3 9v6h4l5 4V5L7 9zm13 1 5 5m0-5-5 5"/>',
+  captions: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h4m3 0h3m-10 4h2m3 0h5"/>',
+  text: '<path d="M4 6h16M4 10h12M4 14h16M4 18h10"/>',
+  palette: '<path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 1.5-3.3 1.6 1.6 0 0 1 1.3-2.7h2.2a2.5 2.5 0 0 0 2.5-2.5A9 9 0 0 0 12 3Z"/><path d="M7.5 12h.01m2-4h.01m4-.5h.01m3.5 3h.01" stroke-width="3"/>',
+  sparkles: '<path d="M10 2l1.8 5.2L17 9l-5.2 1.8L10 16l-1.8-5.2L3 9l5.2-1.8L10 2Zm8 11 1.1 3.3L22 17.5l-2.9 1.2L18 22l-1.1-3.3-2.9-1.2 2.9-1.2L18 13Z"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18m-9-9a16 16 0 0 1 0 18 16 16 0 0 1 0-18Z"/>',
+  chevron: '<path d="m6 9 6 6 6-6"/>',
+  arrow: '<path d="M4 12h15m-6-5 6 5-6 5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>',
+  timeline: '<path d="M4 4v16h16M8 7h11M8 12h6m-6 5h9" stroke-linecap="round"/>',
+  undo: '<path d="M9 5 4 10l5 5m-5-5h10a6 6 0 0 1 6 6v3"/>',
+  redo: '<path d="m15 5 5 5-5 5m5-5H10a6 6 0 0 0-6 6v3"/>',
+  fit: '<path d="M4 5v14M20 5v14m-6-3 4-4-4-4m-4 0-4 4 4 4"/>',
+  film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16m8-16v16M3 9h5m8 0h5M3 15h5m8 0h5"/>',
+  audio: '<path d="M4 10v4m4-7v10m4-14v18m4-14v10m4-7v4"/>',
+  keyboard: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01m3.3 0h.01m3.3 0h.01m3.3 0h.01M7 14h.01M10 14h7"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+};
+
+function icon(name) {
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icons[name] + '</svg>';
+}
+
+const $ = (id) => document.getElementById(id);
+document.querySelectorAll('[data-icon]').forEach((node) => { node.innerHTML = icon(node.dataset.icon); });
+const video = $('video');
+const overlay = $('caption-overlay');
+const overlayText = overlay.firstElementChild;
+const captionList = $('caption-list');
+const timeline = $('timeline-inner');
+const timelineScroll = $('timeline-scroll');
+const defaultStyle = { preset: 'classic', size: 5.5, position: 'bottom' };
+const stateKey = 'subtexto-project-v1';
+const history = { past: [], future: [] };
+const state = {
+  project: null, name: '', captions: [], style: { ...defaultStyle }, selected: null,
+  current: 0, showCaptions: true, language: 'es', zoom: 1, importing: false, generating: null, exporting: null,
+};
+let toastTimer;
+let animation;
+let editingText;
+let resizingTimeline;
+let idSequence = 0;
+const newId = () => Date.now().toString(36) + '-' + (++idSequence).toString(36);
+const clamp = (value, low, high) => Math.min(Math.max(low, value), high);
+const duration = () => state.project?.duration || 0;
+const sortCaptions = () => state.captions.sort((a, b) => a.start - b.start || a.end - b.end);
+const percent = (value) => (duration() ? 100 * value / duration() : 0) + '%';
+
+function notify(message, error = false) {
+  $('toast').textContent = message;
+  $('toast').classList.toggle('error', error);
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, error ? 6100 : 3300);
+}
+
+function timecode(time, decimals = 1) {
+  const factor = 10 ** decimals;
+  const units = Math.round(Math.max(0, time) * factor);
+  const whole = Math.floor(units / factor);
+  const base = [Math.floor(whole / 60), whole % 60].map((part) => String(part).padStart(2, '0')).join(':');
+  return decimals ? base + '.' + String(units % factor).padStart(decimals, '0') : base;
+}
+
+function parseTimecode(value) {
+  const text = value.trim().replace(',', '.');
+  if (!/^\d+(?::\d{1,2}){0,2}(?:\.\d{1,3})?$/.test(text)) return NaN;
+  return text.split(':').map(Number).reduce((total, part) => total * 60 + part, 0);
+}
+
+function snapshot() {
+  return structuredClone({ captions: state.captions, style: state.style });
+}
+
+function save() {
+  if (!state.project) return;
+  const data = {
+    id: state.project.id, name: state.name, captions: state.captions, style: state.style,
+    language: state.language, current: state.current, selected: state.selected,
+  };
+  try {
+    localStorage.setItem(stateKey, JSON.stringify(data));
+    $('save-status').innerHTML = '<span></span> Cambios guardados';
+    $('save-status').classList.remove('busy');
+  } catch {
+    $('save-status').innerHTML = '<span></span> Cambios en esta sesión';
+  }
+}
+
+function renderButtons() {
+  const working = !state.project || state.importing;
+  $('generate').disabled = working || Boolean(state.generating) || !state.project.hasAudio;
+  $('generate').title = state.project && !state.project.hasAudio ? 'El video no tiene audio' : '';
+  $('import-button').disabled = state.importing || Boolean(state.generating || state.exporting);
+  $('export-button').disabled = working || Boolean(state.exporting) || !state.captions.some((caption) => caption.text.trim());
+  $('add-caption').disabled = working;
+  $('undo').disabled = !history.past.length;
+  $('redo').disabled = !history.future.length;
+  $('zoom-out').disabled = state.zoom <= 1;
+  $('zoom-in').disabled = state.zoom >= 5;
+}
+
+function record(previous = snapshot()) {
+  history.past.push(previous);
+  if (history.past.length > 60) history.past.shift();
+  history.future.length = 0;
+  renderButtons();
+}
+
+function restoreHistory(from, to) {
+  if (!from.length) return;
+  to.push(snapshot());
+  const prior = from.pop();
+  state.captions = prior.captions;
+  state.style = prior.style;
+  if (!state.captions.some((item) => item.id === state.selected)) state.selected = null;
+  renderEditor();
+  save();
+}
+
+function projectTitle() {
+  const title = $('project-name');
+  title.value = state.name;
+  title.style.setProperty('--project-width', (state.name.length + 1) + 'ch');
+}
+
+async function json(url, init) {
+  const response = await fetch(url, init);
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || 'El editor no pudo completar la solicitud.');
+  return body;
+}
+
+const apiProject = (operation = '') => '/api/projects/' + state.project.id + (operation ? '/' + operation : '');
+const post = (url, data) => json(url, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+});
+
+function loadProject(project, stored = null) {
+  video.pause();
+  state.project = project;
+  state.name = stored?.name || (project.id === 'demo' ? 'Proyecto de ejemplo' : project.name.replace(/\.[^.]+$/, ''));
+  state.captions = (stored?.captions || project.captions || []).map(({ id, start, end, text }) => ({ id: id || newId(), start, end, text }));
+  state.style = {
+    preset: stored?.style?.preset === 'box' ? 'box' : defaultStyle.preset,
+    size: stored?.style?.size ?? defaultStyle.size,
+    position: stored?.style?.position ?? defaultStyle.position,
+  };
+  state.language = stored?.language || 'es';
+  state.current = clamp(stored?.current ?? project.initialTime ?? 0, 0, duration());
+  state.selected = stored?.selected ?? activeCaption(state.current)?.id ?? state.captions[0]?.id ?? null;
+  state.zoom = 1;
+  state.showCaptions = true;
+  history.past.length = 0;
+  history.future.length = 0;
+  $('language').value = state.language;
+  $('toggle-captions').setAttribute('aria-pressed', 'true');
+  $('media-stage').style.setProperty('--ratio', project.width / project.height);
+  $('video-ratio').textContent = displayRatio(project.width, project.height);
+  $('duration').textContent = timecode(duration());
+  $('seek').max = String(duration());
+  $('zoom').value = '1';
+  rangeFill($('zoom'));
+  $('source-label').querySelector('span').textContent = project.id === 'demo' ? 'Clip de ejemplo' : project.name;
+  $('film-name').textContent = project.name;
+  projectTitle();
+  video.poster = project.id === 'demo' ? '/assets/demo-poster.webp' : '';
+  const initialTime = state.current;
+  video.src = apiProject('video');
+  video.addEventListener('loadedmetadata', () => seek(initialTime), { once: true });
+  timelineScroll.scrollLeft = 0;
+  renderEditor();
+  renderTimeline();
+  updateTime(initialTime);
+  save();
+}
+
+function displayRatio(width, height) {
+  const common = [[16, 9], [9, 16], [1, 1], [4, 3], [3, 4], [4, 5], [21, 9]];
+  return common.find(([x, y]) => Math.abs(x / y - width / height) < .018)?.join(':') || width + ' × ' + height;
+}
+
+function rangeFill(input) {
+  const value = (Number(input.value) - Number(input.min)) / (Number(input.max) - Number(input.min));
+  input.style.setProperty('--range', clamp(value || 0, 0, 1) * 100 + '%');
+}
+
+function activeCaption(time) {
+  let result = null;
+  for (const caption of state.captions) {
+    if (caption.start > time) break;
+    if (caption.text.trim() && time < caption.end) result = caption;
+  }
+  return result;
+}
+
+function renderOverlay(caption = activeCaption(state.current)) {
+  const hidden = !state.showCaptions || !caption;
+  if (overlay.hidden !== hidden) overlay.hidden = hidden;
+  if (hidden) return;
+  const text = caption.text.trim();
+  if (overlayText.textContent !== text) overlayText.textContent = text;
+}
+
+function updateTime(time, track = false) {
+  state.current = clamp(time, 0, duration());
+  $('current-time').textContent = $('timeline-time').textContent = timecode(state.current);
+  $('seek').value = String(state.current);
+  rangeFill($('seek'));
+  $('playhead').style.setProperty('--left', percent(state.current));
+  const active = activeCaption(state.current);
+  renderOverlay(active);
+  if (track && active && state.selected !== active.id) selectCaption(active.id, false, true);
+  if (track && state.zoom > 1) {
+    const x = state.current / duration() * timeline.clientWidth;
+    if (x > timelineScroll.scrollLeft + timelineScroll.clientWidth - 8 || x < timelineScroll.scrollLeft) {
+      timelineScroll.scrollLeft = Math.max(0, x - timelineScroll.clientWidth * .17);
+    }
+  }
+}
+
+function seek(time, track = false) {
+  const clamped = clamp(time, 0, duration());
+  if (video.readyState >= HTMLMediaElement.HAVE_METADATA && Math.abs(video.currentTime - clamped) > .005) video.currentTime = clamped;
+  updateTime(clamped, track);
+}
+
+function selectCaption(id, jump = false, scroll = false) {
+  state.selected = id;
+  [captionList, $('caption-lane')].forEach((container) => {
+    const selected = container.querySelector('.selected');
+    selected?.classList.remove('selected');
+    const target = id && container.querySelector('[data-id="' + id + '"]');
+    target?.classList.add('selected');
+  });
+  const entry = state.captions.find((item) => item.id === id);
+  if (jump && entry) seek(entry.start);
+  const row = scroll && id ? captionList.querySelector('[data-id="' + id + '"]') : null;
+  if (row && !captionList.hidden && captionList.clientHeight) {
+    if (row.offsetTop - captionList.offsetTop < captionList.scrollTop ||
+        row.offsetTop - captionList.offsetTop + row.offsetHeight > captionList.scrollTop + captionList.clientHeight) {
+      row.scrollIntoView({ block: 'nearest' });
+    }
+  }
+}
+
+function safeTiming(entry, field, newValue, input) {
+  const value = parseTimecode(newValue);
+  const possible = field === 'start' ? value >= 0 && value <= entry.end - .049 : value >= entry.start + .049 && value <= duration() + .005;
+  if (!Number.isFinite(value) || !possible) {
+    input.value = timecode(entry[field], 2);
+    notify('Ingresa un tiempo válido dentro del video, en formato mm:ss.cc.', true);
+    return;
+  }
+  const revised = clamp(value, 0, duration());
+  if (Math.abs(revised - entry[field]) < .005) return;
+  record();
+  entry[field] = revised;
+  sortCaptions();
+  renderEditor();
+  selectCaption(entry.id, field === 'start', true);
+  save();
+}
+
+function renderCaptionList() {
+  const oldScroll = captionList.scrollTop;
+  captionList.replaceChildren();
+  $('caption-count').textContent = String(state.captions.length);
+  if (!state.captions.length) {
+    const placeholder = document.createElement('div');
+    placeholder.className = 'empty-captions';
+    placeholder.innerHTML = '<i>' + icon('captions') + '</i><strong>Aún no hay subtítulos</strong><p>Genera una transcripción automática o agrega el texto a mano.</p>';
+    captionList.append(placeholder);
+    return;
+  }
+  const fragment = document.createDocumentFragment();
+  state.captions.forEach((entry, index) => {
+    const row = document.createElement('div');
+    row.setAttribute('role', 'listitem');
+    row.dataset.id = entry.id;
+    row.className = 'caption-row' + (state.selected === entry.id ? ' selected' : '');
+    const indexLabel = document.createElement('span');
+    indexLabel.className = 'caption-index';
+    indexLabel.textContent = String(index + 1).padStart(2, '0');
+    const fields = document.createElement('div');
+    fields.className = 'caption-fields';
+    const input = document.createElement('textarea');
+    input.className = 'caption-text';
+    input.placeholder = 'Escribe el subtítulo…';
+    input.setAttribute('aria-label', 'Texto del subtítulo ' + (index + 1));
+    input.maxLength = 500;
+    input.rows = 1;
+    input.value = entry.text;
+    input.addEventListener('focus', () => {
+      editingText = snapshot();
+      if (state.selected !== entry.id) selectCaption(entry.id, true);
+    });
+    input.addEventListener('input', () => {
+      entry.text = input.value;
+      resizeText(input);
+      const clip = $('caption-lane').querySelector('[data-id="' + entry.id + '"]');
+      if (clip) clip.textContent = clip.title = input.value.trim() || 'Subtítulo';
+      renderOverlay();
+      renderButtons();
+      save();
+    });
+    input.addEventListener('blur', () => {
+      const before = editingText?.captions.find((caption) => caption.id === entry.id);
+      if (before && entry.text !== before.text) {
+        record(editingText);
+        save();
+      }
+      editingText = null;
+    });
+    const times = document.createElement('div');
+    times.className = 'times';
+    for (const field of ['start', 'end']) {
+      if (field === 'end') {
+        const arrow = document.createElement('i');
+        arrow.innerHTML = icon('arrow');
+        times.append(arrow);
+      }
+      const time = document.createElement('input');
+      time.value = timecode(entry[field], 2);
+      time.setAttribute('aria-label', (field === 'start' ? 'Inicio' : 'Fin') + ' del subtítulo ' + (index + 1));
+      time.spellcheck = false;
+      time.addEventListener('change', () => safeTiming(entry, field, time.value, time));
+      time.addEventListener('keydown', (event) => { if (event.key === 'Enter') time.blur(); });
+      times.append(time);
+    }
+    fields.append(input, times);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'icon-btn caption-delete';
+    remove.title = 'Eliminar subtítulo';
+    remove.setAttribute('aria-label', 'Eliminar subtítulo ' + (index + 1));
+    remove.innerHTML = '<i>' + icon('trash') + '</i>';
+    remove.addEventListener('click', () => {
+      record();
+      state.captions = state.captions.filter((caption) => caption.id !== entry.id);
+      if (state.selected === entry.id) state.selected = state.captions[index]?.id ?? state.captions[index - 1]?.id ?? null;
+      renderEditor();
+      save();
+    });
+    row.addEventListener('click', (event) => {
+      if (!event.target.closest('textarea,input,button')) {
+        selectCaption(entry.id, true);
+        save();
+      }
+    });
+    row.append(indexLabel, fields, remove);
+    fragment.append(row);
+  });
+  captionList.append(fragment);
+  captionList.scrollTop = oldScroll;
+}
+
+function resizeText(input) {
+  if (!input.clientWidth) return;
+  input.style.height = '17px';
+  input.style.height = Math.min(72, input.scrollHeight) + 'px';
+}
+
+function renderStyle() {
+  const style = state.style;
+  overlay.dataset.position = style.position;
+  overlay.dataset.preset = style.preset;
+  overlay.style.setProperty('--caption-size', style.size);
+  $('presets').querySelectorAll('[data-preset]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.preset === style.preset)));
+  $('caption-size').value = String(style.size);
+  $('size-value').textContent = String(style.size) + '%';
+  rangeFill($('caption-size'));
+  $('caption-position').value = style.position;
+}
+
+function renderEditor() {
+  renderCaptionList();
+  renderClips();
+  renderStyle();
+  renderOverlay();
+  renderButtons();
+}
+
+function drawWave() {
+  const canvas = $('waveform');
+  const rect = canvas.getBoundingClientRect();
+  const zoom = window.devicePixelRatio || 1;
+  const width = Math.min(14000, Math.round(rect.width * zoom));
+  const height = Math.round(rect.height * zoom);
+  if (!width || !height) return;
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  const peaks = state.project?.waveform || [];
+  const mid = height / 2;
+  const step = Math.max(2, Math.round(2.5 * zoom));
+  const bars = Math.floor(width / step);
+  ctx.fillStyle = '#7260ad48';
+  ctx.fillRect(0, mid, width, 1);
+  ctx.fillStyle = '#a183e8';
+  for (let bar = 0; bar < bars && peaks.length; bar++) {
+    const start = Math.floor(peaks.length * bar / bars);
+    const end = Math.max(start + 1, Math.floor(peaks.length * (bar + 1) / bars));
+    let peak = 0;
+    for (let i = start; i < end; i++) peak = Math.max(peak, peaks[i]);
+    const value = Math.max(zoom * .65, peak * height * .93);
+    ctx.fillRect(bar * step, mid - value / 2, Math.max(1, Math.floor(step * .48)), value);
+  }
+}
+
+function renderRuler() {
+  const ruler = $('ruler');
+  ruler.replaceChildren();
+  if (!duration()) return;
+  const target = duration() / Math.max(1, Math.floor(timeline.clientWidth / 106));
+  const scale = 10 ** Math.floor(Math.log10(target));
+  const step = [1, 2, 2.5, 5, 10].map((item) => item * scale).find((item) => item >= target) || scale * 10;
+  const subdivision = step / 5;
+  $('caption-lane').style.setProperty('--grid', percent(step));
+  for (let count = 0; count * subdivision < duration() - .009; count++) {
+    const tick = document.createElement('div');
+    const major = count % 5 === 0;
+    const time = count * subdivision;
+    tick.className = 'tick' + (major ? ' major' : '');
+    tick.style.setProperty('--left', percent(time));
+    if (major) {
+      const label = document.createElement('span');
+      label.textContent = timecode(time, step < 1 || step % 1 ? 1 : 0);
+      tick.append(label);
+    }
+    ruler.append(tick);
+  }
+  const last = document.createElement('div');
+  last.className = 'tick major end';
+  last.style.setProperty('--left', '100%');
+  const label = document.createElement('span');
+  label.textContent = timecode(duration(), duration() % 1 ? 1 : 0);
+  last.append(label);
+  ruler.append(last);
+}
+
+function renderFilm() {
+  const film = $('filmstrip');
+  film.replaceChildren();
+  if (!state.project) return;
+  const count = state.project.spriteCount || 12;
+  const repeats = Math.max(1, Math.round(timeline.clientWidth / 850));
+  for (let index = 0; index < count * repeats; index++) {
+    const frame = document.createElement('div');
+    frame.className = 'film-frame';
+    if (state.project.hasSprite) {
+      frame.style.backgroundImage = 'url("' + apiProject('sprite') + '")';
+      frame.style.backgroundSize = (count * 100) + '% auto';
+      frame.style.backgroundPosition = (100 * Math.floor(index / repeats) / (count - 1)) + '% 47%';
+    } else if (state.project.id === 'demo') {
+      frame.style.backgroundImage = 'url("/assets/demo-poster.webp")';
+      frame.style.backgroundSize = 'cover';
+    }
+    film.append(frame);
+  }
+}
+
+function renderTimeline() {
+  timeline.style.width = state.zoom * 100 + '%';
+  renderRuler();
+  renderFilm();
+  drawWave();
+  $('playhead').style.setProperty('--left', percent(state.current));
+}
+
+function renderClips() {
+  const lane = $('caption-lane');
+  lane.replaceChildren();
+  for (const [index, entry] of state.captions.entries()) {
+    const clip = document.createElement('button');
+    clip.type = 'button';
+    clip.dataset.id = entry.id;
+    clip.className = 'timeline-clip' + (entry.id === state.selected ? ' selected' : '');
+    clip.textContent = clip.title = entry.text.trim() || 'Subtítulo';
+    clip.style.setProperty('--left', percent(entry.start));
+    clip.style.setProperty('--width', percent(entry.end - entry.start));
+    clip.setAttribute('aria-label', 'Ir al subtítulo ' + (index + 1) + ', ' + timecode(entry.start, 2));
+    clip.addEventListener('click', () => { selectCaption(entry.id, true, true); save(); });
+    clip.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      const pointer = event.pointerId;
+      const initialX = event.clientX;
+      const original = entry.start;
+      const length = entry.end - original;
+      let moved = false;
+      let candidate = original;
+      clip.setPointerCapture(pointer);
+      const move = (update) => {
+        if (Math.abs(update.clientX - initialX) < 4 && !moved) return;
+        moved = true;
+        candidate = clamp(original + (update.clientX - initialX) / timeline.clientWidth * duration(), 0, duration() - length);
+        clip.style.setProperty('--left', percent(candidate));
+      };
+      const finish = (done) => {
+        clip.removeEventListener('pointermove', move);
+        clip.removeEventListener('pointerup', finish);
+        clip.removeEventListener('pointercancel', finish);
+        if (!moved || done.type === 'pointercancel' || Math.abs(original - candidate) < .005) {
+          clip.style.setProperty('--left', percent(original));
+          return;
+        }
+        record();
+        entry.start = candidate;
+        entry.end = candidate + length;
+        sortCaptions();
+        state.selected = entry.id;
+        renderEditor();
+        selectCaption(entry.id, true, true);
+        save();
+      };
+      clip.addEventListener('pointermove', move);
+      clip.addEventListener('pointerup', finish);
+      clip.addEventListener('pointercancel', finish);
+    });
+    lane.append(clip);
+  }
+}
+
+function setZoom(value) {
+  const oldZoom = state.zoom;
+  state.zoom = clamp(Number(value), 1, 5);
+  $('zoom').value = String(state.zoom);
+  rangeFill($('zoom'));
+  const position = (timelineScroll.scrollLeft + timelineScroll.clientWidth / 2) / Math.max(1, timeline.clientWidth);
+  renderTimeline();
+  if (oldZoom !== state.zoom) timelineScroll.scrollLeft = position * timeline.clientWidth - timelineScroll.clientWidth / 2;
+  renderButtons();
+}
+
+function togglePlayback() {
+  if (!state.project) return;
+  if (video.paused) {
+    if (video.ended) seek(0);
+    video.play().catch(() => notify('No se pudo reproducir el video.', true));
+  } else video.pause();
+}
+
+function playbackLoop() {
+  updateTime(video.currentTime, true);
+  if (!video.paused) animation = requestAnimationFrame(playbackLoop);
+}
+
+video.addEventListener('play', () => {
+  $('play').innerHTML = '<i>' + icon('pause') + '</i>';
+  $('play').setAttribute('aria-label', 'Pausar');
+  $('play').title = 'Pausar (Espacio)';
+  cancelAnimationFrame(animation);
+  playbackLoop();
+});
+video.addEventListener('pause', () => {
+  $('play').innerHTML = '<i>' + icon('play') + '</i>';
+  $('play').setAttribute('aria-label', 'Reproducir');
+  $('play').title = 'Reproducir (Espacio)';
+  cancelAnimationFrame(animation);
+  save();
+});
+video.addEventListener('error', () => notify('No se pudo cargar la vista previa del video.', true));
+video.addEventListener('seeked', () => updateTime(video.currentTime));
+video.addEventListener('ended', () => updateTime(duration()));
+video.addEventListener('click', togglePlayback);
+$('play').addEventListener('click', togglePlayback);
+$('rewind').addEventListener('click', () => { seek(state.current - 5, true); save(); });
+$('forward').addEventListener('click', () => { seek(state.current + 5, true); save(); });
+$('seek').addEventListener('input', (event) => seek(Number(event.target.value), true));
+$('seek').addEventListener('change', save);
+$('mute').addEventListener('click', () => {
+  video.muted = !video.muted;
+  $('mute').innerHTML = '<i>' + icon(video.muted ? 'muted' : 'volume') + '</i>';
+  $('mute').title = video.muted ? 'Activar sonido' : 'Silenciar';
+  $('mute').setAttribute('aria-label', $('mute').title);
+});
+$('toggle-captions').addEventListener('click', () => {
+  state.showCaptions = !state.showCaptions;
+  $('toggle-captions').setAttribute('aria-pressed', String(state.showCaptions));
+  renderOverlay();
+});
+$('fullscreen').addEventListener('click', async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await $('media-stage').requestFullscreen();
+  } catch {
+    notify('La pantalla completa no está disponible.', true);
+  }
+});
+
+timeline.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 || event.target.closest('button') || !duration()) return;
+  const move = (position) => {
+    const rect = timeline.getBoundingClientRect();
+    seek((position.clientX - rect.left) / rect.width * duration(), true);
+  };
+  move(event);
+  timeline.setPointerCapture(event.pointerId);
+  timeline.addEventListener('pointermove', move);
+  const finish = () => {
+    timeline.removeEventListener('pointermove', move);
+    timeline.removeEventListener('pointerup', finish);
+    timeline.removeEventListener('pointercancel', finish);
+    save();
+  };
+  timeline.addEventListener('pointerup', finish);
+  timeline.addEventListener('pointercancel', finish);
+});
+
+const resizeObserver = new ResizeObserver(() => {
+  cancelAnimationFrame(resizingTimeline);
+  resizingTimeline = requestAnimationFrame(() => renderTimeline());
+});
+resizeObserver.observe(timelineScroll);
+$('zoom').addEventListener('input', (event) => setZoom(event.target.value));
+$('zoom-out').addEventListener('click', () => setZoom(state.zoom - .5));
+$('zoom-in').addEventListener('click', () => setZoom(state.zoom + .5));
+$('fit-timeline').addEventListener('click', () => setZoom(1));
+$('undo').addEventListener('click', () => restoreHistory(history.past, history.future));
+$('redo').addEventListener('click', () => restoreHistory(history.future, history.past));
+
+function setTab(style) {
+  $('transcript-tab').classList.toggle('active', !style);
+  $('style-tab').classList.toggle('active', style);
+  $('transcript-tab').setAttribute('aria-selected', String(!style));
+  $('style-tab').setAttribute('aria-selected', String(style));
+  $('transcript-panel').hidden = style;
+  $('style-panel').hidden = !style;
+  if (style) renderStyle();
+}
+
+$('transcript-tab').addEventListener('click', () => setTab(false));
+$('style-tab').addEventListener('click', () => setTab(true));
+$('rename-project').addEventListener('click', () => { $('project-name').focus(); $('project-name').select(); });
+$('project-name').addEventListener('change', (event) => {
+  state.name = event.target.value.trim() || 'Proyecto de subtítulos';
+  projectTitle();
+  save();
+});
+$('project-name').addEventListener('keydown', (event) => { if (event.key === 'Enter') event.target.blur(); });
+$('language').addEventListener('change', (event) => { state.language = event.target.value; save(); });
+
+function patchStyle(patch) {
+  if (Object.entries(patch).every(([key, value]) => state.style[key] === value)) return;
+  record();
+  Object.assign(state.style, patch);
+  renderStyle();
+  save();
+}
+
+$('presets').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-preset]');
+  if (button) patchStyle({ preset: button.dataset.preset });
+});
+$('caption-position').addEventListener('change', (event) => patchStyle({ position: event.target.value }));
+$('caption-size').addEventListener('input', (event) => {
+  $('size-value').textContent = event.target.value + '%';
+  rangeFill(event.target);
+  overlay.style.setProperty('--caption-size', event.target.value);
+});
+$('caption-size').addEventListener('change', (event) => patchStyle({ size: Number(event.target.value) }));
+$('reset-style').addEventListener('click', () => patchStyle(defaultStyle));
+
+$('add-caption').addEventListener('click', () => {
+  if (!duration()) return;
+  record();
+  const start = Math.min(state.current, duration() - .12);
+  const end = Math.min(start + 2, duration());
+  const entry = { id: newId(), start, end, text: '' };
+  state.captions.push(entry);
+  sortCaptions();
+  state.selected = entry.id;
+  renderEditor();
+  selectCaption(entry.id, true, true);
+  captionList.querySelector('[data-id="' + entry.id + '"] textarea')?.focus({ preventScroll: true });
+  save();
+});
+
+function upload(file, progress) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open('POST', '/api/projects?name=' + encodeURIComponent(file.name));
+    request.setRequestHeader('Content-Type', 'application/octet-stream');
+    request.responseType = 'json';
+    request.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable) progress(Math.round(event.loaded / event.total * 100));
+    });
+    request.upload.addEventListener('load', () => progress(100));
+    request.addEventListener('load', () => {
+      if (request.status >= 200 && request.status < 300 && request.response) resolve(request.response);
+      else reject(new Error(request.response?.error || 'No se pudo importar el video.'));
+    });
+    request.addEventListener('error', () => reject(new Error('La transferencia del video se interrumpió.')));
+    request.send(file);
+  });
+}
+
+async function importVideo(file) {
+  if (!file || state.importing || state.generating || state.exporting) return;
+  if (!file.size || file.size > 2_000_000_000) {
+    notify('Selecciona un video de hasta 2 GB.', true);
+    return;
+  }
+  state.importing = true;
+  video.pause();
+  renderButtons();
+  const importText = $('import-button').querySelector('span');
+  $('save-status').classList.add('busy');
+  $('save-status').innerHTML = '<span></span> Preparando video…';
+  importText.textContent = 'Importando…';
+  try {
+    const project = await upload(file, (value) => {
+      importText.textContent = value < 100 ? 'Importando ' + value + '%' : 'Preparando…';
+    });
+    loadProject(project);
+    setTab(false);
+    notify(project.hasAudio ? 'Video importado. Ya puedes generar subtítulos.' : 'Video importado. Puedes agregar subtítulos manualmente.');
+  } catch (error) {
+    notify(error.message, true);
+  } finally {
+    state.importing = false;
+    importText.textContent = 'Importar video';
+    $('save-status').classList.remove('busy');
+    save();
+    renderButtons();
+  }
+}
+
+$('import-button').addEventListener('click', () => $('video-input').click());
+$('video-input').addEventListener('change', (event) => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  importVideo(file);
+});
+let dragDepth = 0;
+document.addEventListener('dragenter', (event) => {
+  if (!event.dataTransfer?.types.includes('Files')) return;
+  event.preventDefault();
+  dragDepth++;
+  $('drop-overlay').hidden = false;
+});
+document.addEventListener('dragover', (event) => {
+  if (!event.dataTransfer?.types.includes('Files')) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = state.importing ? 'none' : 'copy';
+});
+document.addEventListener('dragleave', (event) => {
+  if (!event.dataTransfer?.types.includes('Files')) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) $('drop-overlay').hidden = true;
+});
+document.addEventListener('drop', (event) => {
+  if (!event.dataTransfer?.types.includes('Files')) return;
+  event.preventDefault();
+  dragDepth = 0;
+  $('drop-overlay').hidden = true;
+  importVideo(event.dataTransfer.files[0]);
+});
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function updateProgress(bar, progress) {
+  if (typeof progress === 'number') bar.value = progress;
+  else bar.removeAttribute('value');
+}
+
+async function waitForJob(id, onProgress) {
+  for (;;) {
+    const job = await json('/api/jobs/' + id);
+    if (job.state === 'done') return job;
+    if (job.state === 'cancelled') return null;
+    if (job.state === 'failed') throw new Error(job.error || 'El proceso no pudo terminar.');
+    onProgress(job);
+    await delay(420);
+  }
+}
+
+async function generate() {
+  if (!state.project || state.generating) return;
+  state.generating = true;
+  renderButtons();
+  $('task-progress').hidden = false;
+  $('cancel-task').disabled = true;
+  $('task-label').textContent = 'Preparando reconocimiento…';
+  updateProgress($('task-bar'), null);
+  try {
+    const { id } = await post(apiProject('transcribe'), { language: state.language });
+    state.generating = id;
+    $('cancel-task').disabled = false;
+    const job = await waitForJob(id, (update) => {
+      $('task-label').textContent = update.label;
+      updateProgress($('task-bar'), update.progress);
+    });
+    if (!job) {
+      notify('Se canceló el reconocimiento.');
+    } else if (!job.result.length) {
+      notify('No se encontró voz clara en el audio.', true);
+    } else {
+      record();
+      state.captions = job.result.map((caption) => ({ ...caption, id: newId() }));
+      state.selected = state.captions[0].id;
+      renderEditor();
+      selectCaption(state.selected, true, true);
+      save();
+      notify('Subtítulos generados. Puedes corregir el texto y los tiempos.');
+    }
+  } catch (error) {
+    notify(error.message, true);
+  } finally {
+    state.generating = null;
+    $('task-progress').hidden = true;
+    renderButtons();
+  }
+}
+
+$('generate').addEventListener('click', () => {
+  if (state.captions.length) $('confirm-dialog').showModal();
+  else generate();
+});
+for (const id of ['confirm-close', 'confirm-cancel']) $(id).addEventListener('click', () => $('confirm-dialog').close());
+$('confirm-generate').addEventListener('click', () => { $('confirm-dialog').close(); generate(); });
+$('cancel-task').addEventListener('click', async () => {
+  if (typeof state.generating !== 'string') return;
+  $('cancel-task').disabled = true;
+  try {
+    await json('/api/jobs/' + state.generating, { method: 'DELETE' });
+  } catch (error) {
+    $('cancel-task').disabled = false;
+    notify(error.message, true);
+  }
+});
+
+function srtTime(time) {
+  const ms = Math.round(time * 1000);
+  const chunks = [
+    Math.floor(ms / 3600000), Math.floor(ms / 60000) % 60, Math.floor(ms / 1000) % 60,
+  ];
+  return chunks.map((value) => String(value).padStart(2, '0')).join(':') + ',' + String(ms % 1000).padStart(3, '0');
+}
+
+function download(url, name) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
+function exportSrt() {
+  const captions = state.captions.filter((caption) => caption.text.trim());
+  const text = captions.map((caption, index) => [
+    String(index + 1), srtTime(caption.start) + ' --> ' + srtTime(caption.end), caption.text.trim(),
+  ].join('\r\n')).join('\r\n\r\n') + '\r\n';
+  const uri = URL.createObjectURL(new Blob(['\uFEFF', text], { type: 'text/plain;charset=utf-8' }));
+  const name = state.name.replace(/[<>:"/\\|?*]/g, '_').trim() || 'Subtexto';
+  download(uri, name + '.srt');
+  setTimeout(() => URL.revokeObjectURL(uri), 1200);
+}
+
+function exportBusy(active) {
+  $('export-dialog').querySelectorAll('input').forEach((input) => { input.disabled = active; });
+  $('export-confirm').disabled = active;
+  $('export-progress').hidden = !active;
+  $('export-dialog').querySelector('.dialog-header button').disabled = active;
+  $('export-cancel').textContent = active ? 'Cancelar exportación' : 'Cancelar';
+  renderButtons();
+}
+
+async function startExport() {
+  if (state.exporting || !state.project) return;
+  const format = $('export-dialog').querySelector('input:checked').value;
+  if (format === 'srt') {
+    exportSrt();
+    $('export-dialog').close();
+    notify('Archivo SRT preparado.');
+    return;
+  }
+  state.exporting = true;
+  exportBusy(true);
+  $('export-cancel').disabled = true;
+  $('export-status').textContent = 'Preparando exportación…';
+  updateProgress($('export-bar'), null);
+  try {
+    const { id } = await post(apiProject('export'), { captions: state.captions, style: state.style, name: state.name });
+    state.exporting = id;
+    $('export-cancel').disabled = false;
+    const job = await waitForJob(id, (update) => {
+      $('export-status').textContent = update.label;
+      updateProgress($('export-bar'), update.progress);
+    });
+    if (job) {
+      download('/api/jobs/' + id + '/download', state.name + '.mp4');
+      notify('Video listo para guardar.');
+    } else {
+      notify('Se canceló la exportación.');
+    }
+    $('export-dialog').close();
+  } catch (error) {
+    $('export-status').textContent = error.message;
+    notify(error.message, true);
+  } finally {
+    state.exporting = null;
+    $('export-cancel').disabled = false;
+    exportBusy(false);
+  }
+}
+
+$('export-button').addEventListener('click', () => $('export-dialog').showModal());
+$('export-confirm').addEventListener('click', startExport);
+$('export-dialog').addEventListener('cancel', (event) => { if (state.exporting) event.preventDefault(); });
+$('shortcuts').addEventListener('click', () => $('shortcut-dialog').showModal());
+document.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', async () => {
+  if (button.id === 'export-cancel' && typeof state.exporting === 'string') {
+    button.disabled = true;
+    try {
+      await json('/api/jobs/' + state.exporting, { method: 'DELETE' });
+    } catch (error) {
+      notify(error.message, true);
+      button.disabled = false;
+    }
+    return;
+  }
+  if (!state.exporting || button.dataset.close !== 'export-dialog') $(button.dataset.close).close();
+}));
+
+document.addEventListener('keydown', (event) => {
+  if (event.target.closest('input,textarea,select') || document.querySelector('dialog[open]')) return;
+  if (event.code === 'Space' && !event.target.closest('button,a')) {
+    event.preventDefault();
+    togglePlayback();
+  }
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault();
+    seek(state.current + (event.key === 'ArrowLeft' ? -1 : 1), true);
+    save();
+  }
+  if (event.key.toLowerCase() === 'z' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    if (event.shiftKey) restoreHistory(history.future, history.past);
+    else restoreHistory(history.past, history.future);
+  }
+});
+
+async function start() {
+  renderButtons();
+  json('/api/status').then(({ windowsDownload }) => {
+    $('download-windows').hidden = !windowsDownload;
+  }).catch(() => {});
+  let previous;
+  try { previous = JSON.parse(localStorage.getItem(stateKey)); } catch { previous = null; }
+  try {
+    const id = previous?.id || 'demo';
+    const project = await json('/api/projects/' + encodeURIComponent(id));
+    loadProject(project, previous);
+  } catch {
+    try { loadProject(await json('/api/projects/demo')); }
+    catch (error) { notify(error.message, true); }
+  }
+  if (!state.project) {
+    $('import-button').disabled = false;
+    $('save-status').hidden = true;
+  }
+}
+
+start();

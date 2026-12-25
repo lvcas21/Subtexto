@@ -1,0 +1,37 @@
+SUBTEXTO
+Componentes y recursos distribuidos con la app
+
+Electron 37.10.3
+Licencia MIT. Las licencias de Chromium y Electron acompañan el ejecutable.
+https://github.com/electron/electron/tree/v37.10.3
+
+Whisper.cpp 1.8.3
+Copyright Georgi Gerganov y colaboradores. Licencia MIT.
+El ejecutable independiente para Windows se compiló con llvm-mingw, con
+bibliotecas estáticas y OpenMP desactivado.
+https://github.com/ggml-org/whisper.cpp/tree/v1.8.3
+
+Whisper base en formato GGML Q5_1
+Copyright OpenAI; Whisper se distribuye bajo licencia MIT.
+https://github.com/openai/whisper/blob/main/LICENSE
+https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base-q5_1.bin
+
+FFmpeg 8.0.1 Essentials para Windows
+Licencia GNU GPL v3 de la distribución de Gyan Doshi.
+La distribución contiene los ejecutables ffmpeg y ffprobe. El código fuente
+de FFmpeg y la información de esta compilación se ofrecen en estas direcciones.
+https://github.com/FFmpeg/FFmpeg/tree/n8.0.1
+https://github.com/GyanD/codexffmpeg/tree/8.0.1
+https://www.gyan.dev/ffmpeg/builds/
+
+Inter y Manrope
+SIL Open Font License 1.1. Licencias junto a las tipografías.
+
+Audio del clip de ejemplo
+Google FLEURS, división test de es_419. Grabación 696975684980215140.wav, ID 1775.
+Creative Commons Attribution 4.0 International.
+El audio se normalizó, se comprimió a AAC y se combinó con una imagen ilustrativa.
+https://huggingface.co/datasets/google/fleurs
+https://creativecommons.org/licenses/by/4.0/
+
+La imagen ilustrativa del ejemplo se generó para Subtexto.
