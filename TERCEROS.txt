@@ -1,7 +1,7 @@
 SUBTEXTO
 Componentes y recursos distribuidos con la app
 
-Subtexto 1.2.0: Rust y Tauri 2.13.1
+Subtexto 1.3.0: Rust y Tauri 2.13.1
 El instalador de esta versión no distribuye Node.js ni Electron.
 Tauri: licencias MIT y Apache 2.0.
 https://github.com/tauri-apps/tauri/tree/tauri-v2.13.1

@@ -4,6 +4,7 @@
   "description": "Editor de escritorio para subtítulos automáticos",
   "main": "desktop/main.cjs",
   "private": true,
+  "type": "module",
   "scripts": {
     "start": "node server.cjs"
   }

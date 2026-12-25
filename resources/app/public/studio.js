@@ -1,3 +1,5 @@
+import { DEFAULT_STYLE, FONTS, normalizeStyle, captionWords, hasWordTimings, retimeCaption } from './caption-model.js';
+
 const icons = {
   folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   edit: '<path d="m16 4 4 4M4 20l4.2-.9L20 7.3 16.7 4 4.9 15.8z"/>',
@@ -44,7 +46,7 @@ const overlayText = overlay.firstElementChild;
 const captionList = $('caption-list');
 const timeline = $('timeline-inner');
 const timelineScroll = $('timeline-scroll');
-const defaultStyle = { preset: 'classic', size: 5.5, position: 'bottom' };
+const defaultStyle = DEFAULT_STYLE;
 const stateKey = 'subtexto-project-v1';
 const history = { past: [], future: [] };
 const state = {
@@ -56,6 +58,10 @@ let animation;
 let editingText;
 let resizingTimeline;
 let idSequence = 0;
+let overlayKey = '';
+let overlayWordNodes = [];
+let overlayActiveWord = -1;
+let approximateWordTimings = false;
 const newId = () => Date.now().toString(36) + '-' + (++idSequence).toString(36);
 const clamp = (value, low, high) => Math.min(Math.max(low, value), high);
 const duration = () => state.project?.duration || 0;
@@ -156,12 +162,8 @@ function loadProject(project, stored = null) {
   video.pause();
   state.project = project;
   state.name = stored?.name || (project.id === 'demo' ? 'Proyecto de ejemplo' : project.name.replace(/\.[^.]+$/, ''));
-  state.captions = (stored?.captions || project.captions || []).map(({ id, start, end, text }) => ({ id: id || newId(), start, end, text }));
-  state.style = {
-    preset: stored?.style?.preset === 'box' ? 'box' : defaultStyle.preset,
-    size: stored?.style?.size ?? defaultStyle.size,
-    position: stored?.style?.position ?? defaultStyle.position,
-  };
+  state.captions = (stored?.captions || project.captions || []).map(({ id, start, end, text, words }) => ({ id: id || newId(), start, end, text, ...(words ? { words } : {}) }));
+  state.style = normalizeStyle(stored?.style);
   state.language = stored?.language || 'es';
   state.current = clamp(stored?.current ?? project.initialTime ?? 0, 0, duration());
   state.selected = stored?.selected ?? activeCaption(state.current)?.id ?? state.captions[0]?.id ?? null;
@@ -211,11 +213,38 @@ function activeCaption(time) {
 }
 
 function renderOverlay(caption = activeCaption(state.current)) {
-  const hidden = !state.showCaptions || !caption;
+  const words = caption && state.style.mode !== 'phrase' ? captionWords(caption) : [];
+  const activeWord = words.findIndex(word => state.current >= word.start && state.current < word.end);
+  const hidden = !state.showCaptions || !caption || (state.style.mode === 'word' && activeWord < 0);
   if (overlay.hidden !== hidden) overlay.hidden = hidden;
   if (hidden) return;
-  const text = caption.text.trim();
-  if (overlayText.textContent !== text) overlayText.textContent = text;
+  const text = state.style.mode === 'word' ? words[activeWord].text : caption.text.trim();
+  const key = caption.id + ':' + state.style.mode + ':' + text;
+  if (overlayKey !== key) {
+    overlayKey = key;
+    overlayWordNodes = [];
+    overlayActiveWord = -1;
+    if (state.style.mode === 'karaoke') {
+      const fragment = document.createDocumentFragment();
+      for (const part of text.split(/(\s+)/u)) {
+        if (!part) continue;
+        if (/^\s+$/u.test(part)) fragment.append(document.createTextNode(part));
+        else {
+          const word = document.createElement('span');
+          word.className = 'caption-word';
+          word.textContent = part;
+          overlayWordNodes.push(word);
+          fragment.append(word);
+        }
+      }
+      overlayText.replaceChildren(fragment);
+    } else overlayText.textContent = text;
+  }
+  if (state.style.mode === 'karaoke' && overlayActiveWord !== activeWord) {
+    overlayWordNodes[overlayActiveWord]?.classList.remove('active');
+    overlayWordNodes[activeWord]?.classList.add('active');
+    overlayActiveWord = activeWord;
+  }
 }
 
 function updateTime(time, track = false) {
@@ -250,7 +279,12 @@ function selectCaption(id, jump = false, scroll = false) {
     target?.classList.add('selected');
   });
   const entry = state.captions.find((item) => item.id === id);
-  if (jump && entry) seek(entry.start);
+  if (jump && entry) {
+    const from = state.style.mode === 'word' ? captionWords(entry)[0]?.start ?? entry.start : entry.start;
+    // Media clocks round to microseconds; seek just inside the cue so a selected
+    // phrase stays visible after moving it to a fractional timeline position.
+    seek(Math.min(entry.end - 0.001, from + 0.001));
+  }
   const row = scroll && id ? captionList.querySelector('[data-id="' + id + '"]') : null;
   if (row && !captionList.hidden && captionList.clientHeight) {
     if (row.offsetTop - captionList.offsetTop < captionList.scrollTop ||
@@ -271,7 +305,7 @@ function safeTiming(entry, field, newValue, input) {
   const revised = clamp(value, 0, duration());
   if (Math.abs(revised - entry[field]) < .005) return;
   record();
-  entry[field] = revised;
+  retimeCaption(entry, field === 'start' ? revised : entry.start, field === 'end' ? revised : entry.end);
   sortCaptions();
   renderEditor();
   selectCaption(entry.id, field === 'start', true);
@@ -312,6 +346,7 @@ function renderCaptionList() {
       if (state.selected !== entry.id) selectCaption(entry.id, true);
     });
     input.addEventListener('input', () => {
+      if (entry.text !== input.value) delete entry.words;
       entry.text = input.value;
       resizeText(input);
       const clip = $('caption-lane').querySelector('[data-id="' + entry.id + '"]');
@@ -327,6 +362,8 @@ function renderCaptionList() {
         save();
       }
       editingText = null;
+      approximateWordTimings = state.captions.some(caption => caption.text.trim() && !hasWordTimings(caption));
+      renderStyle();
     });
     const times = document.createElement('div');
     times.className = 'times';
@@ -379,17 +416,29 @@ function resizeText(input) {
 
 function renderStyle() {
   const style = state.style;
-  overlay.dataset.position = style.position;
   overlay.dataset.preset = style.preset;
   overlay.style.setProperty('--caption-size', style.size);
+  overlay.style.setProperty('--caption-x', style.x + '%');
+  overlay.style.setProperty('--caption-y', style.y + '%');
+  overlay.style.setProperty('--caption-font', '"' + FONTS[style.font].family + '"');
+  overlay.style.setProperty('--caption-weight', FONTS[style.font].weight);
+  overlay.style.setProperty('--caption-highlight', style.highlight);
   $('presets').querySelectorAll('[data-preset]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.preset === style.preset)));
   $('caption-size').value = String(style.size);
   $('size-value').textContent = String(style.size) + '%';
   rangeFill($('caption-size'));
   $('caption-position').value = style.position;
+  $('caption-x').value = String(Math.round(style.x * 10) / 10);
+  $('caption-y').value = String(Math.round(style.y * 10) / 10);
+  $('caption-font').value = style.font;
+  $('caption-mode').value = style.mode;
+  $('caption-highlight').value = style.highlight;
+  $('highlight-setting').hidden = style.mode !== 'karaoke';
+  $('word-timing-hint').hidden = style.mode === 'phrase' || !approximateWordTimings;
 }
 
 function renderEditor() {
+  approximateWordTimings = state.captions.some(caption => caption.text.trim() && !hasWordTimings(caption));
   renderCaptionList();
   renderClips();
   renderStyle();
@@ -521,8 +570,7 @@ function renderClips() {
           return;
         }
         record();
-        entry.start = candidate;
-        entry.end = candidate + length;
+        retimeCaption(entry, candidate, candidate + length);
         sortCaptions();
         state.selected = entry.id;
         renderEditor();
@@ -661,6 +709,7 @@ function patchStyle(patch) {
   record();
   Object.assign(state.style, patch);
   renderStyle();
+  renderOverlay();
   save();
 }
 
@@ -668,7 +717,19 @@ $('presets').addEventListener('click', (event) => {
   const button = event.target.closest('[data-preset]');
   if (button) patchStyle({ preset: button.dataset.preset });
 });
-$('caption-position').addEventListener('change', (event) => patchStyle({ position: event.target.value }));
+$('caption-position').addEventListener('change', (event) => {
+  const position = event.target.value;
+  if (position !== 'custom') patchStyle({ position, x: 50, y: { top: 12, middle: 50, bottom: 88 }[position] });
+});
+for (const field of ['x', 'y']) $('caption-' + field).addEventListener('change', event => {
+  const value = event.target.valueAsNumber;
+  if (Number.isFinite(value)) patchStyle({ [field]: clamp(value, 0, 100), position: 'custom' });
+  else renderStyle();
+});
+$('caption-font').addEventListener('change', event => patchStyle({ font: event.target.value }));
+$('caption-mode').addEventListener('change', event => patchStyle({ mode: event.target.value }));
+$('caption-highlight').addEventListener('input', event => overlay.style.setProperty('--caption-highlight', event.target.value));
+$('caption-highlight').addEventListener('change', event => patchStyle({ highlight: event.target.value }));
 $('caption-size').addEventListener('input', (event) => {
   $('size-value').textContent = event.target.value + '%';
   rangeFill(event.target);
@@ -676,6 +737,54 @@ $('caption-size').addEventListener('input', (event) => {
 });
 $('caption-size').addEventListener('change', (event) => patchStyle({ size: Number(event.target.value) }));
 $('reset-style').addEventListener('click', () => patchStyle(defaultStyle));
+
+overlay.addEventListener('pointerdown', event => {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  video.pause();
+  overlay.focus({ preventScroll: true });
+  const before = snapshot();
+  const rect = $('screen').getBoundingClientRect();
+  const box = overlay.getBoundingClientRect();
+  const initial = { x: event.clientX, y: event.clientY };
+  const halfWidth = Math.min(50, box.width / rect.width * 50);
+  const halfHeight = Math.min(50, box.height / rect.height * 50);
+  let moved = false;
+  overlay.setPointerCapture(event.pointerId);
+  overlay.classList.add('dragging');
+  const move = update => {
+    if (!moved && Math.hypot(update.clientX - initial.x, update.clientY - initial.y) < 3) return;
+    moved = true;
+    state.style.x = clamp(before.style.x + (update.clientX - initial.x) / rect.width * 100, halfWidth, 100 - halfWidth);
+    state.style.y = clamp(before.style.y + (update.clientY - initial.y) / rect.height * 100, halfHeight, 100 - halfHeight);
+    state.style.position = 'custom';
+    renderStyle();
+  };
+  const finish = done => {
+    overlay.removeEventListener('pointermove', move);
+    overlay.removeEventListener('pointerup', finish);
+    overlay.removeEventListener('pointercancel', finish);
+    overlay.removeEventListener('lostpointercapture', finish);
+    overlay.classList.remove('dragging');
+    if (done.type === 'pointercancel' || done.type === 'lostpointercapture') state.style = before.style;
+    else if (moved) record(before);
+    renderStyle();
+    save();
+  };
+  overlay.addEventListener('pointermove', move);
+  overlay.addEventListener('pointerup', finish);
+  overlay.addEventListener('pointercancel', finish);
+  overlay.addEventListener('lostpointercapture', finish);
+});
+overlay.addEventListener('keydown', event => {
+  const offset = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+  if (!offset) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const step = event.shiftKey ? 5 : 0.5;
+  patchStyle({ position: 'custom', x: clamp(state.style.x + offset[0] * step, 0, 100), y: clamp(state.style.y + offset[1] * step, 0, 100) });
+});
 
 $('add-caption').addEventListener('click', () => {
   if (!duration()) return;
@@ -866,7 +975,7 @@ function download(url, name) {
 }
 
 function exportSrt() {
-  const captions = state.captions.filter((caption) => caption.text.trim());
+  const captions = state.captions.filter((caption) => caption.text.trim()).flatMap(caption => state.style.mode === 'word' ? captionWords(caption) : [caption]);
   const text = captions.map((caption, index) => [
     String(index + 1), srtTime(caption.start) + ' --> ' + srtTime(caption.end), caption.text.trim(),
   ].join('\r\n')).join('\r\n\r\n') + '\r\n';

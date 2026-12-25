@@ -47,7 +47,7 @@
         <div class="media-stage" id="media-stage">
           <div class="screen" id="screen" tabindex="0" role="group" aria-label="Reproductor de video">
             <video id="video" preload="auto" playsinline></video>
-            <div id="caption-overlay" class="caption-overlay" hidden><span></span></div>
+            <div id="caption-overlay" class="caption-overlay" tabindex="0" role="group" aria-label="Posición de los subtítulos. Arrastra para mover; usa las flechas para ajustar." title="Arrastra para mover los subtítulos" hidden><span></span></div>
           </div>
           <div class="ratio" id="video-ratio">16:9</div>
         </div>
@@ -93,6 +93,19 @@
         <div id="style-panel" class="tab-panel style-panel" role="tabpanel" aria-labelledby="style-tab" hidden>
           <h2>Estilo del subtítulo</h2>
           <div class="style-scroll">
+            <div class="style-section">
+              <label class="style-label" for="caption-mode">Cómo aparecen</label>
+              <div class="select-shell style-select"><select id="caption-mode"><option value="phrase">Frase a frase</option><option value="word">Palabra a palabra</option><option value="karaoke">Frase con palabra resaltada</option></select><i data-icon="chevron"></i></div>
+              <p id="word-timing-hint" class="style-help" hidden>Los tiempos por palabra son aproximados en texto manual o transcripciones anteriores. Genera los subtítulos de nuevo para sincronizarlos con la voz.</p>
+            </div>
+            <div class="style-section">
+              <label class="style-label" for="caption-font">Fuente</label>
+              <div class="select-shell style-select"><select id="caption-font"><option value="arial">Arial</option><option value="verdana">Verdana</option><option value="georgia">Georgia</option><option value="trebuchet">Trebuchet MS</option><option value="courier">Courier New</option><option value="impact">Impact</option></select><i data-icon="chevron"></i></div>
+            </div>
+            <div class="style-section highlight-setting" id="highlight-setting" hidden>
+              <label class="style-label" for="caption-highlight">Color de la palabra activa</label>
+              <input id="caption-highlight" type="color" value="#ffd54f">
+            </div>
             <fieldset class="style-section">
               <legend>Diseños</legend>
               <div class="presets" id="presets">
@@ -104,9 +117,14 @@
               <label class="style-label" for="caption-size">Tamaño <output id="size-value"></output></label>
               <input id="caption-size" type="range" min="3" max="9" step="0.25" aria-label="Tamaño del texto">
             </div>
-            <div class="style-section style-bottom">
+            <div class="style-section">
               <label class="style-label" for="caption-position">Posición</label>
-              <div class="select-shell"><select id="caption-position"><option value="bottom">Abajo</option><option value="middle">Centro</option><option value="top">Arriba</option></select><i data-icon="chevron"></i></div>
+              <p class="style-help">Arrastra el subtítulo sobre el video para colocarlo donde quieras. La posición se aplica a todas las frases.</p>
+              <div class="position-inputs">
+                <label>Horizontal (%)<input id="caption-x" type="number" min="0" max="100" step="0.5" aria-label="Posición horizontal del subtítulo"></label>
+                <label>Vertical (%)<input id="caption-y" type="number" min="0" max="100" step="0.5" aria-label="Posición vertical del subtítulo"></label>
+              </div>
+              <div class="select-shell style-select"><select id="caption-position"><option value="custom">Posición libre</option><option value="bottom">Abajo</option><option value="middle">Centro</option><option value="top">Arriba</option></select><i data-icon="chevron"></i></div>
             </div>
           </div>
           <div class="inspector-footer">
@@ -164,6 +182,7 @@
       <label><input type="radio" name="format" value="mp4" checked><i data-icon="film"></i><span><b>Video MP4</b><small>Subtítulos integrados en el video</small></span></label>
       <label><input type="radio" name="format" value="srt"><i data-icon="captions"></i><span><b>Archivo SRT</b><small>Texto y tiempos para otros editores</small></span></label>
     </fieldset>
+    <p class="style-help">El MP4 conserva la posición, la fuente y el resaltado. El SRT guarda texto y tiempos; en modo palabra a palabra crea una entrada por palabra.</p>
     <div class="export-progress" id="export-progress" hidden><span id="export-status" role="status"></span><progress id="export-bar" max="100"></progress></div>
     <div class="dialog-actions"><button id="export-cancel" class="button secondary" data-close="export-dialog" type="button">Cancelar</button><button id="export-confirm" class="button primary" type="button"><i data-icon="download"></i> Exportar</button></div>
   </dialog>

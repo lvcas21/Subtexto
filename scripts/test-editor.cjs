@@ -1,0 +1,130 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn, execFileSync } = require('node:child_process');
+const root = path.resolve(__dirname, '..');
+const { chromium } = require(path.join(root, '.tools/browser-tests/node_modules/playwright'));
+const output = path.join(root, 'test-output', 'editor-' + Date.now());
+fs.mkdirSync(output, { recursive: true });
+const ffmpeg = path.join(root, 'resources/app/runtime/win32-x64/ffmpeg.exe');
+const child = spawn(path.join(root, 'target/debug/subtexto-core.exe'), [], { cwd:root, windowsHide:true, env:{...process.env,PORT:'0',SUBTEXTO_DATA:output,SUBTEXTO_EXIT_ON_STDIN_CLOSE:'1'},stdio:['pipe','pipe','pipe'] });
+let origin, browser;
+let diagnostics=''; child.stderr.on('data',chunk=>{diagnostics+=chunk;});
+const ready = new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(new Error('El servidor no inició. '+diagnostics)),15000);
+  child.on('error',reject); child.on('exit',code=>{if(!origin){clearTimeout(timer);reject(new Error('Servidor: '+code));}});
+  child.stdout.on('data',chunk=>{const found=chunk.toString().match(/http:\/\/127\.0\.0\.1:\d+/);if(found){origin=found[0];clearTimeout(timer);resolve();}});
+});
+const sample = [{ id:'test-phrase', start:0, end:3, text:'Hola mundo', words:[{start:0.2,end:0.8,text:'Hola'},{start:1.2,end:2,text:'mundo'}] }];
+const errors=[];
+async function json(url,init) { const response=await fetch(origin+url,init);const value=await response.json();assert(response.ok,JSON.stringify(value));return value; }
+async function exportVideo(project,mode) {
+  const task=await json('/api/projects/'+project.id+'/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({captions:sample,style:{mode,font:'georgia',x:25,y:35,highlight:'#ffff00'},name:mode})});
+  const deadline=Date.now()+30000;
+  while(Date.now()<deadline){
+    const job=await json('/api/jobs/'+task.id);
+    if(job.state==='failed')throw new Error(job.error);
+    if(job.state==='done'){
+      const response=await fetch(origin+'/api/jobs/'+task.id+'/download');assert(response.ok);
+      const file=path.join(output,mode+'.mp4');fs.writeFileSync(file,Buffer.from(await response.arrayBuffer()));return file;
+    }
+    await new Promise(resolve=>setTimeout(resolve,100));
+  }
+  throw new Error('Exportación demorada: '+mode);
+}
+function frame(file,time) {
+  const pixels=execFileSync(ffmpeg,['-v','error','-ss',String(time),'-i',file,'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','pipe:1'],{windowsHide:true,maxBuffer:1024*1024});
+  let count=0,yellow=0,left=640,right=0,top=360,bottom=0,highlightX=0;
+  for(let i=0;i<pixels.length;i+=3){
+    const r=pixels[i],g=pixels[i+1],b=pixels[i+2],x=(i/3)%640,y=Math.floor(i/3/640);
+    if(r>180&&g>180){count++;left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}
+    if(r>180&&g>180&&b<100){yellow++;highlightX+=x;}
+  }
+  return { count,yellow,left,right,top,bottom,centerX:(left+right)/2,centerY:(top+bottom)/2,highlightX:yellow?highlightX/yellow:0 };
+}
+async function main(){
+  await ready;
+  browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.goto(origin); await page.locator('#caption-overlay').waitFor({state:'visible'});
+  await page.evaluate(captions=>localStorage.setItem('subtexto-project-v1',JSON.stringify({id:'demo',name:'Prueba',captions,current:0.4,style:{mode:'karaoke',font:'georgia',x:50,y:60},language:'es'})),sample);
+  await page.reload(); await page.locator('.caption-word.active').waitFor();
+  await page.locator('#style-tab').click();
+  assert.equal(await page.locator('.caption-word.active').innerText(),'Hola');
+  assert.equal(await page.locator('#caption-font').inputValue(),'georgia');
+  assert.equal(await page.locator('#caption-font option').count(),6);
+  assert(await page.locator('#word-timing-hint').isHidden());
+  const stored=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('subtexto-project-v1')));
+  const before=(await stored()).style;
+  const box=await page.locator('#caption-overlay').boundingBox();
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+70,box.y+box.height/2-50,{steps:8});await page.mouse.up();
+  const moved=(await stored()).style;assert(moved.x>before.x+5);assert(moved.y<before.y-5);
+  await page.locator('#style-tab').focus();await page.keyboard.press('Control+z');
+  assert.equal((await stored()).style.x,before.x);await page.keyboard.press('Control+Shift+z');assert.equal((await stored()).style.x,moved.x);
+  await page.reload();await page.locator('#caption-overlay').waitFor({state:'visible'});assert.equal((await stored()).style.x,moved.x);
+  const cancelledBefore=(await stored()).style;
+  const cancelledBox=await page.locator('#caption-overlay').boundingBox();
+  await page.mouse.move(cancelledBox.x+cancelledBox.width/2,cancelledBox.y+cancelledBox.height/2);await page.mouse.down();await page.mouse.move(cancelledBox.x+cancelledBox.width/2+25,cancelledBox.y+cancelledBox.height/2);
+  await page.locator('#caption-overlay').dispatchEvent('pointercancel',{pointerId:1});await page.mouse.up();
+  assert.equal((await stored()).style.x,cancelledBefore.x);
+  await page.locator('#caption-overlay').focus();await page.keyboard.press('ArrowRight');assert.equal((await stored()).style.x,cancelledBefore.x+0.5);
+  await page.keyboard.press('Control+z');assert.equal((await stored()).style.x,cancelledBefore.x);
+  console.log('PASS: arrastre libre, deshacer, rehacer y persistencia');
+  await page.locator('#style-tab').click();
+  await page.locator('#caption-highlight').fill('#00ff00');await page.locator('#caption-highlight').dispatchEvent('change');
+  assert.equal(await page.locator('.caption-word.active').evaluate(node=>getComputedStyle(node).color),'rgb(0, 255, 0)');
+  await page.evaluate(()=>{document.getElementById('video').currentTime=1;});await page.waitForTimeout(200);
+  assert.equal(await page.locator('.caption-word.active').count(),0);assert.equal(await page.locator('#caption-overlay').innerText(),'Hola mundo');
+  await page.locator('#caption-mode').selectOption('word');assert(await page.locator('#caption-overlay').isHidden());
+  await page.evaluate(()=>{document.getElementById('video').currentTime=1.5;});await page.locator('#caption-overlay').waitFor({state:'visible'});
+  assert.equal(await page.locator('#caption-overlay').innerText(),'mundo');
+  await page.locator('#caption-mode').selectOption('phrase');assert.equal(await page.locator('#caption-overlay').innerText(),'Hola mundo');
+  console.log('PASS: modos frase, palabra, resaltado y pausas reales');
+  await page.locator('#caption-font').selectOption('impact');assert((await page.locator('#caption-overlay').evaluate(node=>getComputedStyle(node).fontFamily)).includes('Impact'));
+  await page.locator('#transcript-tab').click();
+  await page.getByLabel('Fin del subtítulo 1',{exact:true}).fill('00:04.00');await page.getByLabel('Fin del subtítulo 1',{exact:true}).dispatchEvent('change');
+  const changed=(await stored()).captions[0];assert(Math.abs(changed.words[0].end-0.8*4/3)<1e-6);
+  const clip=await page.locator('.timeline-clip').boundingBox();
+  await page.mouse.move(clip.x+clip.width/2,clip.y+clip.height/2);await page.mouse.down();await page.mouse.move(clip.x+clip.width/2+30,clip.y+clip.height/2,{steps:5});await page.mouse.up();
+  const shifted=(await stored()).captions[0];assert(shifted.start>changed.start);assert(Math.abs((shifted.words[0].start-changed.words[0].start)-(shifted.start-changed.start))<1e-6);
+  const field=page.getByLabel('Texto del subtítulo 1',{exact:true});await field.fill('Hola de nuevo');await page.locator('#style-tab').click();
+  assert.equal((await stored()).captions[0].words,undefined);
+  await page.locator('#caption-mode').selectOption('karaoke');assert(await page.locator('#word-timing-hint').isVisible());
+  await page.locator('#style-tab').focus();await page.keyboard.press('Control+z');await page.keyboard.press('Control+z');
+  assert.equal((await stored()).captions[0].text,'Hola mundo');assert.equal((await stored()).captions[0].words.length,2);
+  await page.locator('#caption-mode').selectOption('word');
+  await page.locator('#export-button').click();await page.locator('input[name="format"][value="srt"]').check();
+  const downloaded=page.waitForEvent('download');await page.locator('#export-confirm').click();
+  const srt=await downloaded;await srt.saveAs(path.join(output,'words.srt'));
+  const srtText=fs.readFileSync(path.join(output,'words.srt'),'utf8');assert.equal(srtText.match(/-->/g).length,2);assert(!srtText.includes('Hola mundo'));
+  await page.locator('#caption-mode').selectOption('karaoke');
+  await page.locator('#fullscreen').click();await page.waitForFunction(()=>Boolean(document.fullscreenElement));
+  assert.equal((await stored()).style.x,moved.x);await page.evaluate(()=>document.exitFullscreen());
+  await page.setViewportSize({width:900,height:900});await page.locator('#caption-overlay').waitFor({state:'visible'});
+  await page.screenshot({path:path.join(output,'editor.png'),fullPage:true});assert.deepEqual(errors,[]);
+  console.log('PASS: fuentes, tiempos al mover frases, edición, SRT por palabra y pantalla completa');
+  execFileSync(ffmpeg,['-v','error','-nostdin','-y','-f','lavfi','-i','color=c=black:s=640x360:r=30:d=3','-an','-c:v','libx264','-pix_fmt','yuv420p',path.join(output,'black.mp4')],{windowsHide:true});
+  const project=await json('/api/projects?name=prueba.mp4',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:fs.readFileSync(path.join(output,'black.mp4'))});
+  const phrase=await exportVideo(project,'phrase');const word=await exportVideo(project,'word');const karaoke=await exportVideo(project,'karaoke');
+  const full=frame(phrase,0.4);assert(full.count>100);assert(Math.abs(full.centerX-160)<10);assert(Math.abs(full.centerY-126)<12);
+  assert.equal(frame(word,1).count,0);assert(frame(word,0.4).right-frame(word,0.4).left<full.right-full.left);
+  const first=frame(karaoke,0.4),gap=frame(karaoke,1),second=frame(karaoke,1.5);
+  assert(first.yellow>30,JSON.stringify(first));assert(second.yellow>30,JSON.stringify(second));assert(gap.yellow<5,JSON.stringify(gap));assert(first.highlightX<second.highlightX);
+  assert(Math.abs(first.centerX-160)<10);
+  console.log('PASS: MP4 real con posición libre, fuente, palabra aislada y color activo sincronizado');
+  const portrait=path.join(output,'portrait.mp4');
+  execFileSync(ffmpeg,['-v','error','-nostdin','-y','-f','lavfi','-i','color=c=black:s=360x640:r=30:d=3','-an','-c:v','libx264','-pix_fmt','yuv420p',portrait],{windowsHide:true});
+  await page.locator('#video-input').setInputFiles(portrait);await page.waitForFunction(()=>document.getElementById('video-ratio').textContent==='9:16');
+  await page.locator('#transcript-tab').click();await page.locator('#add-caption').click();await page.getByLabel('Texto del subtítulo 1',{exact:true}).fill('Subtítulo vertical');
+  await page.locator('#style-tab').click();const vertical=await page.locator('#caption-overlay').boundingBox();
+  await page.mouse.move(vertical.x+vertical.width/2,vertical.y+vertical.height/2);await page.mouse.down();await page.mouse.move(vertical.x+vertical.width/2-30,vertical.y+vertical.height/2-60,{steps:5});await page.mouse.up();
+  const screen=await page.locator('#screen').boundingBox(),text=await page.locator('#caption-overlay').boundingBox();
+  assert(text.x>=screen.x-1&&text.x+text.width<=screen.x+screen.width+1&&text.y>=screen.y-1);
+  assert.deepEqual(errors,[]);console.log('PASS: arrastre dentro de un video vertical 9:16');
+  console.log('Resultados: '+output);
+}
+main().catch(error=>{console.error(error.stack);process.exitCode=1;}).finally(async()=>{
+  if(browser)await browser.close();child.stdin.end();const fallback=setTimeout(()=>child.kill(),5000);fallback.unref();child.once('exit',()=>clearTimeout(fallback));
+});

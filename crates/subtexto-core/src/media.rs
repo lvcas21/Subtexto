@@ -434,7 +434,7 @@ impl Runtime {
                 "-sow",
                 "-ml",
                 "43",
-                "-oj",
+                "-ojf",
                 "-pp",
                 "-of",
                 &output.to_string_lossy(),

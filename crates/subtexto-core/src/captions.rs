@@ -3,17 +3,38 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Word {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Caption {
     pub start: f64,
     pub end: f64,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<Word>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Style {
     pub preset: &'static str,
     pub size: f64,
-    pub position: &'static str,
+    pub x: f64,
+    pub y: f64,
+    pub font: &'static str,
+    pub mode: &'static str,
+    pub highlight: String,
+}
+
+fn bounded(value: &Value, default: f64, min: f64, max: f64) -> f64 {
+    value
+        .as_f64()
+        .filter(|v| v.is_finite())
+        .unwrap_or(default)
+        .clamp(min, max)
 }
 
 pub fn normalize_style(value: &Value) -> Style {
@@ -23,17 +44,60 @@ pub fn normalize_style(value: &Value) -> Style {
         } else {
             "classic"
         },
-        size: value["size"]
-            .as_f64()
-            .filter(|v| v.is_finite())
-            .unwrap_or(5.5)
-            .clamp(3., 9.),
-        position: match value["position"].as_str() {
-            Some("top") => "top",
-            Some("middle") => "middle",
-            _ => "bottom",
+        size: bounded(&value["size"], 5.5, 3., 9.),
+        x: bounded(&value["x"], 50., 0., 100.),
+        y: bounded(
+            &value["y"],
+            match value["position"].as_str() {
+                Some("top") => 12.,
+                Some("middle") => 50.,
+                _ => 88.,
+            },
+            0.,
+            100.,
+        ),
+        font: match value["font"].as_str() {
+            Some("verdana") => "Verdana",
+            Some("georgia") => "Georgia",
+            Some("trebuchet") => "Trebuchet MS",
+            Some("courier") => "Courier New",
+            Some("impact") => "Impact",
+            _ => "Arial",
         },
+        mode: match value["mode"].as_str() {
+            Some("word") => "word",
+            Some("karaoke") => "karaoke",
+            _ => "phrase",
+        },
+        highlight: value["highlight"]
+            .as_str()
+            .filter(|v| {
+                v.len() == 7 && v.starts_with('#') && v[1..].bytes().all(|b| b.is_ascii_hexdigit())
+            })
+            .unwrap_or("#ffd54f")
+            .to_ascii_lowercase(),
     }
+}
+
+fn valid_words(words: &[Word], text: &str, start: f64, end: f64) -> bool {
+    let tokens: Vec<_> = text.split_whitespace().collect();
+    if words.is_empty() || words.len() != tokens.len() {
+        return false;
+    }
+    let mut previous_end = start;
+    for (word, token) in words.iter().zip(tokens) {
+        if word.text != token
+            || !word.start.is_finite()
+            || !word.end.is_finite()
+            || word.start < previous_end - 1e-6
+            || word.end <= word.start
+            || word.end > end + 1e-6
+        {
+            return false;
+        }
+        previous_end = word.end;
+    }
+    true
 }
 
 pub fn normalize_captions(value: &Value, duration: f64) -> Result<Vec<Caption>> {
@@ -58,24 +122,118 @@ pub fn normalize_captions(value: &Value, duration: f64) -> Result<Vec<Caption>> 
         let start = start.clamp(0., duration);
         let end = end.clamp(start, duration);
         let text: String = text.trim().chars().take(500).collect();
-        if !text.is_empty() && end - start >= 0.01 {
-            captions.push(Caption { start, end, text });
+        if text.is_empty() || end - start < 0.01 {
+            continue;
         }
+        let mut words: Vec<Word> =
+            serde_json::from_value(entry["words"].clone()).unwrap_or_default();
+        if !valid_words(&words, &text, start, end) {
+            words.clear();
+        }
+        captions.push(Caption {
+            start,
+            end,
+            text,
+            words,
+        });
     }
     captions.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.end.total_cmp(&b.end)));
     Ok(captions)
+}
+
+/// Whitespace starts a word. BPE continuations and punctuation extend it.
+fn whisper_words(segment: &Value, start: f64, end: f64) -> Vec<Word> {
+    let Some(tokens) = segment["tokens"].as_array() else {
+        return Vec::new();
+    };
+    let mut words: Vec<Word> = Vec::new();
+    for token in tokens {
+        if token["id"].as_i64().is_some_and(|id| id >= 50257) {
+            continue;
+        }
+        let Some(text) = token["text"].as_str() else {
+            continue;
+        };
+        if text.starts_with("[_") && text.ends_with("_]") {
+            continue;
+        }
+        let (Some(from), Some(to)) = (
+            token["offsets"]["from"].as_f64(),
+            token["offsets"]["to"].as_f64(),
+        ) else {
+            return Vec::new();
+        };
+        if from < 0. || to < from {
+            return Vec::new();
+        }
+        let from = (from / 1000.).clamp(start, end);
+        let to = (to / 1000.).clamp(from, end);
+        let mut first = true;
+        for part in text.split_whitespace() {
+            if first && !text.starts_with(char::is_whitespace) && !words.is_empty() {
+                let previous = words.last_mut().unwrap();
+                previous.text.push_str(part);
+                previous.end = previous.end.max(to);
+            } else {
+                words.push(Word {
+                    start: from,
+                    end: to,
+                    text: part.into(),
+                });
+            }
+            first = false;
+        }
+    }
+    words
 }
 
 pub fn read_whisper(value: &Value, duration: f64) -> Result<Vec<Caption>> {
     let Some(segments) = value["transcription"].as_array() else {
         bail!("Whisper devolvió una transcripción no válida.")
     };
-    let entries: Vec<Value> = segments.iter().filter_map(|segment| {
-        let text = segment["text"].as_str()?.trim();
-        if text.is_empty() || ((text.starts_with('[') || text.starts_with('(')) && (text.ends_with(']') || text.ends_with(')'))) { return None }
-        Some(serde_json::json!({ "start": segment["offsets"]["from"].as_f64()? / 1000., "end": segment["offsets"]["to"].as_f64()? / 1000., "text": text }))
-    }).collect();
+    let mut entries = Vec::new();
+    for segment in segments {
+        let Some(text) = segment["text"].as_str().map(str::trim) else {
+            continue;
+        };
+        if text.is_empty()
+            || ((text.starts_with('[') || text.starts_with('('))
+                && (text.ends_with(']') || text.ends_with(')')))
+        {
+            continue;
+        }
+        let (Some(from), Some(to)) = (
+            segment["offsets"]["from"].as_f64(),
+            segment["offsets"]["to"].as_f64(),
+        ) else {
+            continue;
+        };
+        let start = (from / 1000.).clamp(0., duration);
+        let end = (to / 1000.).clamp(start, duration);
+        entries.push(serde_json::json!({ "start": start, "end": end, "text": text, "words": whisper_words(segment, start, end) }));
+    }
     normalize_captions(&Value::Array(entries), duration)
+}
+
+pub fn caption_words(caption: &Caption) -> Vec<Word> {
+    if valid_words(&caption.words, &caption.text, caption.start, caption.end) {
+        return caption.words.clone();
+    }
+    let tokens: Vec<_> = caption.text.split_whitespace().collect();
+    let total: usize = tokens.iter().map(|text| text.chars().count()).sum();
+    let mut used = 0;
+    tokens
+        .into_iter()
+        .map(|text| {
+            let start = caption.start + (caption.end - caption.start) * used as f64 / total as f64;
+            used += text.chars().count();
+            Word {
+                text: text.into(),
+                start,
+                end: caption.start + (caption.end - caption.start) * used as f64 / total as f64,
+            }
+        })
+        .collect()
 }
 
 fn ass_clock(time: f64) -> String {
@@ -90,36 +248,78 @@ fn ass_clock(time: f64) -> String {
     )
 }
 
+fn ass_text(text: &str) -> String {
+    text.replace('\\', "＼")
+        .replace('{', "｛")
+        .replace('}', "｝")
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\n', "\\N")
+}
+fn ass_color(color: &str) -> String {
+    format!("{}{}{}", &color[5..7], &color[3..5], &color[1..3]).to_ascii_uppercase()
+}
+
+fn karaoke_text(caption: &Caption, color: &str) -> String {
+    let words = caption_words(caption);
+    let mut index = 0;
+    let mut text = String::new();
+    // Reset inherited animations for each word. Instant color transitions keep
+    // previous and upcoming words white and preserve actual gaps in the voice.
+    let normalized = caption.text.replace("\r\n", "\n").replace('\r', "\n");
+    for part in normalized.split_inclusive(char::is_whitespace) {
+        let token = part.trim_end_matches(char::is_whitespace);
+        if !token.is_empty() {
+            let word = &words[index];
+            let from = ((word.start - caption.start) * 1000.).round() as u64;
+            let to = ((word.end - caption.start) * 1000.).round() as u64;
+            text.push_str(&format!("{{\\rCaption\\1c&HFFFFFF&\\t({from},{from},\\1c&H{color}&)\\t({to},{to},\\1c&HFFFFFF&)}}{}", ass_text(token)));
+            index += 1;
+        }
+        text.push_str(&ass_text(&part[token.len()..]));
+    }
+    text
+}
+
 pub fn to_ass(captions: &[Caption], style: &Style, width: f64, height: f64) -> String {
     let width = (width / height * 720.).round() as u32;
-    let alignment = match style.position {
-        "top" => 8,
-        "middle" => 5,
-        _ => 2,
-    };
     let (outline, border) = if style.preset == "box" {
         ("6", 3)
     } else {
         ("2.25", 1)
     };
     let margin = (width as f64 * 0.055).round() as u32;
-    let mut result = format!("[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\nPlayResX: {width}\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Caption,Arial,{:.2},&H00FFFFFF,&H00FFFFFF,&H20141017,&H30141017,-1,0,0,0,100,100,0,0,{border},{outline},0,{alignment},{margin},{margin},57,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n", 720. * style.size / 100.);
+    let bold = if style.font == "Impact" { 0 } else { -1 };
+    let mut result = format!("[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\nPlayResX: {width}\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Caption,{},{:.2},&H00FFFFFF,&H00FFFFFF,&H20141017,&H30141017,{bold},0,0,0,100,100,0,0,{border},{outline},0,5,{margin},{margin},0,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n", style.font, 720. * style.size / 100.);
+    let position = format!(
+        "{{\\an5\\pos({:.2},{:.2})}}",
+        style.x * width as f64 / 100.,
+        style.y * 7.2
+    );
     for (layer, caption) in captions.iter().enumerate() {
-        let start = ass_clock(caption.start);
-        let end = ass_clock(caption.end);
-        if start == end {
-            continue;
+        let events = if style.mode == "word" {
+            caption_words(caption)
+                .into_iter()
+                .map(|word| (word.start, word.end, ass_text(&word.text)))
+                .collect::<Vec<_>>()
+        } else {
+            let text = if style.mode == "karaoke" {
+                karaoke_text(caption, &ass_color(&style.highlight))
+            } else {
+                ass_text(&caption.text)
+            };
+            vec![(caption.start, caption.end, text)]
+        };
+        for (start, end, text) in events {
+            let start = ass_clock(start);
+            let end = ass_clock(end);
+            if start == end {
+                continue;
+            }
+            result.push_str(&format!(
+                "Dialogue: {layer},{start},{end},Caption,,0,0,0,,{position}{text}\n"
+            ));
         }
-        let text = caption
-            .text
-            .replace('\\', "＼")
-            .replace('{', "｛")
-            .replace('}', "｝")
-            .replace("\r\n", "\n")
-            .replace('\n', "\\N");
-        result.push_str(&format!(
-            "Dialogue: {layer},{start},{end},Caption,,0,0,0,,{text}\n"
-        ));
     }
     result
 }
@@ -128,62 +328,130 @@ pub fn to_ass(captions: &[Caption], style: &Style, width: f64, height: f64) -> S
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn normalizes_untrusted_captions() {
-        let captions = normalize_captions(
-            &json!([
-                {"start":8,"end":30,"text":" último "},
-                {"start":-4,"end":2,"text":" primero "},
-                {"start":4,"end":3,"text":"descartar"},
-                {"start":"0","end":2,"text":"descartar"},
-                {"start":0,"end":1,"text":"   "}
-            ]),
-            10.,
-        )
-        .unwrap();
-        assert_eq!(
-            captions,
-            vec![
-                Caption {
-                    start: 0.,
-                    end: 2.,
-                    text: "primero".into()
+    fn caption() -> Caption {
+        Caption {
+            start: 1.,
+            end: 3.,
+            text: "Hola mundo".into(),
+            words: vec![
+                Word {
+                    start: 1.1,
+                    end: 1.7,
+                    text: "Hola".into(),
                 },
-                Caption {
-                    start: 8.,
-                    end: 10.,
-                    text: "último".into()
-                }
-            ]
-        );
+                Word {
+                    start: 2.,
+                    end: 2.8,
+                    text: "mundo".into(),
+                },
+            ],
+        }
+    }
+    #[test]
+    fn normalizes_untrusted_captions_and_word_timings() {
+        let values = json!([{"start":8,"end":30,"text":" último "},{"start":-4,"end":2,"text":" primero "},{"start":4,"end":3,"text":"descartar"},{"start":"0","end":2,"text":"descartar"}]);
+        let captions = normalize_captions(&values, 10.).unwrap();
+        assert_eq!(captions.len(), 2);
+        assert_eq!(captions[0].start, 0.);
+        assert_eq!(captions[1].end, 10.);
         assert!(normalize_captions(&json!(null), 10.).is_err());
         assert!(normalize_captions(&json!(vec![json!({}); 12001]), 10.).is_err());
+        assert_eq!(
+            normalize_captions(&json!([caption()]), 4.).unwrap()[0],
+            caption()
+        );
+        let mut stale = caption();
+        stale.text = "Texto editado".into();
+        assert!(normalize_captions(&json!([stale]), 4.).unwrap()[0]
+            .words
+            .is_empty());
+        let mut overlap = caption();
+        overlap.words[1].start = 1.5;
+        assert!(normalize_captions(&json!([overlap]), 4.).unwrap()[0]
+            .words
+            .is_empty());
     }
-
+    #[test]
+    fn normalizes_style_and_legacy_positions() {
+        assert_eq!(normalize_style(&json!({"position":"top"})).y, 12.);
+        let style = normalize_style(
+            &json!({"x":-4,"y":500,"font":"evil","highlight":"bad","mode":"unknown"}),
+        );
+        assert_eq!((style.x, style.y), (0., 100.));
+        assert_eq!(style.font, "Arial");
+        assert_eq!(style.highlight, "#ffd54f");
+        assert_eq!(style.mode, "phrase");
+    }
+    #[test]
+    fn whisper_merges_subwords_and_punctuation() {
+        let data = json!({"transcription":[{"offsets":{"from":0,"to":2200},"text":" grabación, hola","tokens":[
+            {"id":50364,"text":"[_BEG_]","offsets":{"from":0,"to":0}},
+            {"text":" grab","offsets":{"from":100,"to":600}}, {"text":"ación","offsets":{"from":600,"to":1000}},
+            {"text":",","offsets":{"from":1000,"to":1100}}, {"text":" hola","offsets":{"from":1500,"to":2000}}
+        ]},{"offsets":{"from":2200,"to":2500},"text":"[Música]"}]});
+        let captions = read_whisper(&data, 3.).unwrap();
+        assert_eq!(captions.len(), 1);
+        assert_eq!(captions[0].words.len(), 2);
+        assert_eq!(
+            captions[0].words[0],
+            Word {
+                start: 0.1,
+                end: 1.1,
+                text: "grabación,".into()
+            }
+        );
+        assert_eq!(captions[0].words[1].start, 1.5);
+    }
+    #[test]
+    fn manual_words_have_bounded_deterministic_timings() {
+        let mut caption = caption();
+        caption.words.clear();
+        let words = caption_words(&caption);
+        assert_eq!(words[0].start, 1.);
+        assert_eq!(words[1].end, 3.);
+        assert!((words[0].end - (1. + 8. / 9.)).abs() < 1e-9);
+    }
+    #[test]
+    fn ass_modes_preserve_position_font_and_active_word_timing() {
+        let input = caption();
+        let style = normalize_style(&json!({"mode":"word","font":"georgia","x":25,"y":35}));
+        let ass = to_ass(std::slice::from_ref(&input), &style, 1280., 720.);
+        assert!(ass.contains("Style: Caption,Georgia,"));
+        assert!(ass.contains("\\pos(320.00,252.00)"));
+        assert!(ass.contains("0:00:01.10,0:00:01.70"));
+        assert_eq!(ass.matches("Dialogue:").count(), 2);
+        let ass = to_ass(
+            &[input],
+            &normalize_style(&json!({"mode":"karaoke","highlight":"#12ab34"})),
+            1280.,
+            720.,
+        );
+        assert_eq!(ass.matches("Dialogue:").count(), 1);
+        assert!(ass.contains("\\t(100,100,\\1c&H34AB12&)"));
+        assert!(ass.contains("\\t(700,700,\\1c&HFFFFFF&)"));
+        assert!(ass.len() < 2000);
+    }
     #[test]
     fn ass_escapes_override_codes_and_carries_seconds() {
-        let captions = vec![Caption {
+        let input = Caption {
             start: 59.999,
             end: 62.,
             text: "{\\pos(0,0)}\r\nhola".into(),
-        }];
-        let ass = to_ass(&captions, &normalize_style(&json!({})), 1280., 720.);
-        assert!(ass.contains("0:01:00.00,0:01:02.00"));
-        assert!(ass.contains("｛＼pos(0,0)｝\\Nhola"));
-        assert!(!ass.contains("{\\pos"));
-    }
-
-    #[test]
-    fn whisper_filters_non_speech_and_converts_milliseconds() {
-        let value = json!({"transcription":[{"offsets":{"from":500,"to":3000},"text":" Hola "},{"offsets":{"from":0,"to":200},"text":"[Música]"}]});
-        assert_eq!(
-            read_whisper(&value, 2.).unwrap(),
-            vec![Caption {
-                start: 0.5,
-                end: 2.,
-                text: "Hola".into()
-            }]
-        );
+            words: vec![],
+        };
+        for mode in ["phrase", "word", "karaoke"] {
+            let ass = to_ass(
+                std::slice::from_ref(&input),
+                &normalize_style(&json!({"mode":mode})),
+                1280.,
+                720.,
+            );
+            assert!(!ass.contains("{\\pos(0,0)}"));
+            assert!(ass.contains("｛＼pos(0,0)｝"));
+            if mode == "phrase" {
+                assert!(ass.contains("0:01:00.00,0:01:02.00"));
+                assert!(ass.contains("\\Nhola"));
+            }
+        }
     }
 }

@@ -13,5 +13,7 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Test core
         run: cargo test -p subtexto-core --locked
+      - name: Test caption timing in the editor
+        run: node --test tests/caption-model.test.mjs
       - name: Check desktop
         run: cargo check -p subtexto-desktop --locked

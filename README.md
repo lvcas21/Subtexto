@@ -2,6 +2,16 @@
 
 Editor de subtítulos con reconocimiento local de voz. La migración usa Rust para el servidor y Tauri para la ventana de escritorio, conservando el editor HTML/CSS/JavaScript. FFmpeg y Whisper.cpp siguen procesando video y audio.
 
+## Subtítulos y estilo
+
+En **Estilo** puedes elegir **Frase a frase**, **Palabra a palabra** o **Frase con palabra resaltada**. El último modo mantiene visible la frase y colorea únicamente la palabra que se está diciendo; el color es editable.
+
+Arrastra el subtítulo sobre el video para moverlo libremente. También puedes indicar su posición horizontal y vertical en porcentaje, o usar las flechas con el subtítulo enfocado para ajustes finos. La ubicación se aplica a todas las frases, se guarda con el proyecto y admite deshacer/rehacer. Hay seis fuentes: Arial, Verdana, Georgia, Trebuchet MS, Courier New e Impact (fuentes estándar de Windows).
+
+Las nuevas transcripciones guardan los tiempos de cada palabra de Whisper, incluidas sus pausas. En texto manual, texto corregido o transcripciones anteriores se distribuyen tiempos aproximados y se muestra un aviso. Volver a generar obtiene tiempos nuevos de la voz. Al mover o cambiar la duración de una frase se reajustan sus tiempos de palabras.
+
+El **MP4** conserva posición, fuente y resaltado. El **SRT** conserva texto y tiempos; en modo palabra a palabra exporta una entrada por palabra. SRT no incluye posición, tipografía ni resaltado.
+
 ## Ejecutar
 
 Necesitas Rust estable. En Windows, para el desarrollo habitual de Tauri, instala también las herramientas C++ de Visual Studio y WebView2. Durante esta sesión se preparó un toolchain Rust GNU, LLVM-MinGW y GNU binutils aislado en `.tools`; los comandos npm lo detectan sin modificar el PATH del sistema.
@@ -11,11 +21,14 @@ npm start       # servidor Rust en http://127.0.0.1:3000
 npm run desktop # ventana Tauri con el servidor Rust integrado
 npm test        # pruebas del núcleo
 npm run test:media # prueba real con FFmpeg, Whisper y el video incluido
+npm run test:ui  # Chrome: arrastre, guardado, modos y exportación real
 npm run check   # comprobar núcleo y escritorio
 npm run build   # ejecutable de escritorio en target/release
 ```
 
 No hay dependencias npm; los comandos npm requieren Node solo como lanzador de desarrollo. También puedes usar `cargo run -p subtexto-core` y `cargo run -p subtexto-desktop` con un toolchain instalado. `npm run legacy` ejecuta la versión anterior de Node para comparar resultados. Las pruebas de medios requieren los componentes de `runtime`, pueden tardar varios minutos y dejan los resultados en `test-output`.
+
+Para `test:ui` instala Playwright con `npm install --prefix .tools/browser-tests --no-save --package-lock=false playwright@1`. La prueba usa Chrome instalado en su ubicación estándar de Windows. El modo legacy conserva el backend anterior y no exporta los estilos nuevos.
 
 Los binarios de procesamiento y el modelo no se guardan en Git. En esta carpeta ya están presentes en `resources/app/runtime`. En un clon nuevo coloca:
 

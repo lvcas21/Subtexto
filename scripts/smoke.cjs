@@ -61,7 +61,9 @@ async function main() {
   assert.equal(recognized.state,'done',recognized.error);
   assert(Array.isArray(recognized.result) && recognized.result.length>0);
   assert(recognized.result.every(c=>c.start>=0 && c.end>c.start && c.end<=project.duration && c.text));
-  console.log('PASS: reconocimiento Whisper local ('+recognized.result.length+' frases)');
+  assert(recognized.result.some(c=>Array.isArray(c.words) && c.words.length>0),'Whisper debe entregar tiempos de palabras');
+  fs.writeFileSync(path.join(storage,'transcription.json'),JSON.stringify(recognized.result,null,2));
+  console.log('PASS: reconocimiento Whisper local ('+recognized.result.length+' frases, '+recognized.result.reduce((sum,c)=>sum+(c.words?.length||0),0)+' palabras sincronizadas)');
   const cancelled = await json('/api/projects/'+project.id+'/transcribe',post({language:'es'}));
   await json('/api/jobs/'+cancelled.id,{method:'DELETE'});
   const stopped = await wait(cancelled.id);
