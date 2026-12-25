@@ -10,6 +10,8 @@
     "test:media": "node scripts/cargo.cjs build -p subtexto-core && node scripts/smoke.cjs",
     "check": "node scripts/cargo.cjs check --workspace",
     "build": "node scripts/cargo.cjs build --release -p subtexto-desktop",
+    "licenses": "node scripts/licenses.cjs",
+    "bundle:windows": "node scripts/tauri.cjs bundle --bundles nsis --ci",
     "legacy": "node resources/app/server.cjs"
   }
 }

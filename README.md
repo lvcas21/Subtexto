@@ -29,7 +29,16 @@ resources/app/runtime/
 
 En Linux usa `linux-x64` y ejecutables sin `.exe`. Puedes indicar rutas con `SUBTEXTO_RUNTIME`, `SUBTEXTO_FFMPEG`, `SUBTEXTO_FFPROBE`, `SUBTEXTO_WHISPER` y `SUBTEXTO_MODEL`. `SUBTEXTO_DATA` controla el almacenamiento del servidor independiente; Tauri usa su directorio de datos. `PORT` cambia el puerto del servidor. El escritorio mantiene el puerto 41631 para conservar los cambios del editor entre aperturas; cierra la versión Electron antes de iniciarlo.
 
-Para crear un instalador Windows con un toolchain compatible, instala la CLI de Tauri y ejecuta `cargo tauri build`. El bundle incluye `runtime`, por lo que debes preparar los binarios y el modelo antes. El ejecutable creado directamente por Cargo se ejecuta desde la carpeta del proyecto en desarrollo; una distribución final debe incluir los recursos que copia el empaquetador.
+Para crear el instalador Windows, prepara los binarios y el modelo, instala la CLI de Tauri y ejecuta:
+
+```powershell
+npm install --prefix .tools/tauri-cli --no-save --package-lock=false @tauri-apps/cli@2
+npm run licenses
+npm run build
+npm run bundle:windows
+```
+
+El instalador aparece en `target/release/bundle/nsis` e incluye `runtime` y sus licencias. Si WebView2 no está presente, el instalador lo descarga. El ejecutable suelto requiere la carpeta `runtime` junto a él; para otros equipos usa el instalador de [GitHub Releases](https://github.com/lvcas21/Subtexto/releases).
 
 ## Organización
 

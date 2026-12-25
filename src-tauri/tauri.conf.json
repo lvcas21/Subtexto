@@ -12,6 +12,12 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico", "../resources/app/public/assets/icon.png"],
-    "resources": { "../resources/app/runtime/": "runtime/" }
+    "resources": {
+      "../resources/app/runtime/": "runtime/",
+      "../TERCEROS.txt": "TERCEROS.txt",
+      "../THIRD_PARTY_LICENSES.txt": "THIRD_PARTY_LICENSES.txt",
+      "../resources/app/public/assets/OFL-Inter.txt": "licenses/OFL-Inter.txt",
+      "../resources/app/public/assets/OFL-Manrope.txt": "licenses/OFL-Manrope.txt"
+    }
   }
 }

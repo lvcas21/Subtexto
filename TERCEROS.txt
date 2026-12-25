@@ -1,7 +1,15 @@
 SUBTEXTO
 Componentes y recursos distribuidos con la app
 
-Electron 37.10.3
+Subtexto 1.2.0: Rust y Tauri 2.13.1
+El instalador de esta versión no distribuye Node.js ni Electron.
+Tauri: licencias MIT y Apache 2.0.
+https://github.com/tauri-apps/tauri/tree/tauri-v2.13.1
+Las licencias y atribuciones de las dependencias Rust se incluyen en
+THIRD_PARTY_LICENSES.txt. Las licencias de las tipografías se incluyen
+también en la carpeta licenses del programa instalado.
+
+Electron 37.10.3 (referencia de la distribución anterior)
 Licencia MIT. Las licencias de Chromium y Electron acompañan el ejecutable.
 https://github.com/electron/electron/tree/v37.10.3
 
@@ -13,6 +21,7 @@ https://github.com/ggml-org/whisper.cpp/tree/v1.8.3
 
 Whisper base en formato GGML Q5_1
 Copyright OpenAI; Whisper se distribuye bajo licencia MIT.
+Texto de la licencia en runtime/LICENSE-WHISPER-MODEL.txt.
 https://github.com/openai/whisper/blob/main/LICENSE
 https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base-q5_1.bin
 
