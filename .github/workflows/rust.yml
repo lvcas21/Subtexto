@@ -1,0 +1,17 @@
+name: Rust
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Test core
+        run: cargo test -p subtexto-core --locked
+      - name: Check desktop
+        run: cargo check -p subtexto-desktop --locked

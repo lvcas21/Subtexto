@@ -1,5 +1,7 @@
 # Subtexto
 
+El código de la versión Rust/Tauri y sus instrucciones de desarrollo están en [README.md](README.md). Las instrucciones siguientes corresponden a la distribución original de Electron incluida en esta carpeta.
+
 Subtexto abre un video, reconoce la voz con Whisper y muestra cada frase completa en blanco, sincronizada con el audio. Puedes corregir el texto, editar el inicio y fin de cada frase o moverla en la línea de tiempo. Exporta un MP4 con el texto integrado o un SRT con los tiempos.
 
 ## Windows 10 y 11 de 64 bits

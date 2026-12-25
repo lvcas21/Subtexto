@@ -1,0 +1,56 @@
+# Subtexto
+
+Editor de subtítulos con reconocimiento local de voz. La migración usa Rust para el servidor y Tauri para la ventana de escritorio, conservando el editor HTML/CSS/JavaScript. FFmpeg y Whisper.cpp siguen procesando video y audio.
+
+## Ejecutar
+
+Necesitas Rust estable. En Windows, para el desarrollo habitual de Tauri, instala también las herramientas C++ de Visual Studio y WebView2. Durante esta sesión se preparó un toolchain Rust GNU, LLVM-MinGW y GNU binutils aislado en `.tools`; los comandos npm lo detectan sin modificar el PATH del sistema.
+
+```powershell
+npm start       # servidor Rust en http://127.0.0.1:3000
+npm run desktop # ventana Tauri con el servidor Rust integrado
+npm test        # pruebas del núcleo
+npm run test:media # prueba real con FFmpeg, Whisper y el video incluido
+npm run check   # comprobar núcleo y escritorio
+npm run build   # ejecutable de escritorio en target/release
+```
+
+No hay dependencias npm; los comandos npm requieren Node solo como lanzador de desarrollo. También puedes usar `cargo run -p subtexto-core` y `cargo run -p subtexto-desktop` con un toolchain instalado. `npm run legacy` ejecuta la versión anterior de Node para comparar resultados. Las pruebas de medios requieren los componentes de `runtime`, pueden tardar varios minutos y dejan los resultados en `test-output`.
+
+Los binarios de procesamiento y el modelo no se guardan en Git. En esta carpeta ya están presentes en `resources/app/runtime`. En un clon nuevo coloca:
+
+```text
+resources/app/runtime/
+  win32-x64/ffmpeg.exe
+  win32-x64/ffprobe.exe
+  win32-x64/whisper-cli.exe
+  models/ggml-base-q5_1.bin
+```
+
+En Linux usa `linux-x64` y ejecutables sin `.exe`. Puedes indicar rutas con `SUBTEXTO_RUNTIME`, `SUBTEXTO_FFMPEG`, `SUBTEXTO_FFPROBE`, `SUBTEXTO_WHISPER` y `SUBTEXTO_MODEL`. `SUBTEXTO_DATA` controla el almacenamiento del servidor independiente; Tauri usa su directorio de datos. `PORT` cambia el puerto del servidor. El escritorio mantiene el puerto 41631 para conservar los cambios del editor entre aperturas; cierra la versión Electron antes de iniciarlo.
+
+Para crear un instalador Windows con un toolchain compatible, instala la CLI de Tauri y ejecuta `cargo tauri build`. El bundle incluye `runtime`, por lo que debes preparar los binarios y el modelo antes. El ejecutable creado directamente por Cargo se ejecuta desde la carpeta del proyecto en desarrollo; una distribución final debe incluir los recursos que copia el empaquetador.
+
+## Organización
+
+- `crates/subtexto-core`: API HTTP local, importación, reproducción por rangos, trabajos cancelables, normalización y ASS, FFmpeg y Whisper.
+- `src-tauri`: ventana nativa, instancia única y servidor integrado. La aplicación migrada no necesita Node ni Electron para ejecutarse.
+- `resources/app/public`: interfaz existente y ejemplo.
+- `resources/app/*.cjs`, `lib` y `desktop`: implementación anterior conservada como referencia.
+
+La migración apunta a reducir la distribución de Chromium/Electron y su consumo de recursos. Todavía se deben medir RAM, tiempo de arranque y procesamiento; no se afirma una mejora de velocidad de Whisper o FFmpeg por cambiar el servidor. Electron y Tauri usan perfiles de navegador separados: los cambios locales del editor anterior no se transfieren automáticamente a la nueva ventana.
+
+## GitHub MCP
+
+El servidor MCP oficial se registra en Codex con `scripts/setup-github-mcp.ps1`. Su lanzador obtiene la credencial de Git Credential Manager en memoria; no escribe tokens en el repositorio. También admite `GITHUB_PAT_TOKEN` o `GITHUB_PERSONAL_ACCESS_TOKEN` como variables de entorno. Reinicia Codex tras instalarlo.
+
+```powershell
+./scripts/setup-github-mcp.ps1
+codex mcp list
+```
+
+La configuración de proyecto en `.codex/config.toml` usa el lanzador relativo a la raíz del proyecto. La configuración global creada por el instalador utiliza la ruta absoluta de este equipo. Mover la carpeta requiere volver a ejecutar el instalador. [Documentación del servidor oficial](https://github.com/github/github-mcp-server).
+
+## Licencias
+
+Consulta [TERCEROS.txt](TERCEROS.txt) y las licencias de `resources/app/runtime` y `public/assets`. El archivo `LICENSE` recibido en la distribución corresponde a Electron. Los binarios externos, modelos y recursos conservan sus licencias originales.

@@ -1,0 +1,915 @@
+use crate::{
+    captions::{normalize_captions, normalize_style},
+    media::{Control, JobView, Media, Runtime},
+};
+use anyhow::{Context, Result};
+use axum::{
+    body::{Body, Bytes},
+    extract::{DefaultBodyLimit, Path as RoutePath, Query, Request, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
+    Json, Router,
+};
+use futures_util::StreamExt;
+use include_dir::{include_dir, Dir};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+use tokio::{
+    fs,
+    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
+    net::TcpListener,
+    sync::{RwLock, Semaphore},
+};
+use tokio_util::{io::ReaderStream, sync::CancellationToken};
+use uuid::Uuid;
+
+static PUBLIC: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../resources/app/public");
+const BYTE_LIMIT: u64 = 2_000_000_000;
+const JSON_LIMIT: usize = 6_000_000;
+const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; object-src 'none'; base-uri 'none'";
+pub type ShutdownToken = CancellationToken;
+pub type StudioRouter = Router;
+
+pub async fn serve_router(
+    listener: TcpListener,
+    router: Router,
+    signal: CancellationToken,
+) -> std::io::Result<()> {
+    axum::serve(listener, router)
+        .with_graceful_shutdown(signal.cancelled_owned())
+        .await
+}
+
+#[derive(Clone)]
+pub struct Config {
+    pub storage: PathBuf,
+    pub runtime: PathBuf,
+}
+
+impl Config {
+    pub fn development() -> Self {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let home = std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root.clone());
+        Self {
+            storage: std::env::var_os("SUBTEXTO_DATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".subtexto")),
+            runtime: std::env::var_os("SUBTEXTO_RUNTIME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| root.join("resources/app/runtime")),
+        }
+    }
+}
+
+struct Job {
+    control: Control,
+    directory: PathBuf,
+    download_name: String,
+    created: SystemTime,
+}
+
+pub struct Studio {
+    storage: PathBuf,
+    runtime: Runtime,
+    jobs: RwLock<HashMap<String, Arc<Job>>>,
+    imports: Arc<Semaphore>,
+    processing: Arc<Semaphore>,
+    pub shutdown: CancellationToken,
+    host: String,
+}
+
+#[derive(Debug)]
+struct ApiError(StatusCode, String);
+type ApiResult<T> = std::result::Result<T, ApiError>;
+
+impl From<anyhow::Error> for ApiError {
+    fn from(error: anyhow::Error) -> Self {
+        Self(StatusCode::UNPROCESSABLE_ENTITY, error.to_string())
+    }
+}
+impl From<std::io::Error> for ApiError {
+    fn from(error: std::io::Error) -> Self {
+        Self::from(anyhow::Error::from(error))
+    }
+}
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"error":self.1}))).into_response()
+    }
+}
+fn error(status: StatusCode, message: &str) -> ApiError {
+    ApiError(status, message.into())
+}
+fn missing() -> ApiError {
+    error(StatusCode::NOT_FOUND, "Archivo o proyecto no disponible.")
+}
+
+impl Studio {
+    pub async fn new(config: Config, host: String) -> Result<Arc<Self>> {
+        let storage = absolute(&config.storage)?;
+        let shutdown = CancellationToken::new();
+        let runtime = Runtime {
+            root: absolute(&config.runtime)?,
+            shutdown: shutdown.clone(),
+        };
+        for folder in ["projects", "jobs", "demo"] {
+            fs::create_dir_all(storage.join(folder)).await?;
+        }
+        for name in ["demo.mp4", "demo.json", "demo-sprite.jpg"] {
+            let file = PUBLIC
+                .get_file(format!("assets/{name}"))
+                .context("Falta el ejemplo integrado.")?;
+            fs::write(storage.join("demo").join(name), file.contents()).await?;
+        }
+        let studio = Arc::new(Self {
+            storage,
+            runtime,
+            jobs: RwLock::new(HashMap::new()),
+            imports: Arc::new(Semaphore::new(2)),
+            processing: Arc::new(Semaphore::new(2)),
+            shutdown,
+            host,
+        });
+        studio.sweep().await;
+        let weak = Arc::downgrade(&studio);
+        let shutdown = studio.shutdown.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! { _ = shutdown.cancelled() => break, _ = tokio::time::sleep(Duration::from_secs(3600)) => {} }
+                let Some(studio) = weak.upgrade() else { break };
+                studio.sweep().await;
+            }
+        });
+        Ok(studio)
+    }
+
+    pub fn router(self: &Arc<Self>) -> Router {
+        Router::new()
+            .route(
+                "/api/status",
+                get(|| async { Json(json!({"ready":true,"local":true,"windowsDownload":false})) }),
+            )
+            .route("/api/projects", post(import_project))
+            .route("/api/projects/{id}", get(project))
+            .route("/api/projects/{id}/video", get(video))
+            .route("/api/projects/{id}/sprite", get(sprite))
+            .route("/api/projects/{id}/transcribe", post(transcribe))
+            .route("/api/projects/{id}/export", post(export))
+            .route("/api/jobs/{id}", get(job).merge(delete(cancel_job)))
+            .route("/api/jobs/{id}/download", get(download))
+            .fallback(static_file)
+            .layer(DefaultBodyLimit::disable())
+            .layer(middleware::from_fn_with_state(self.clone(), protect))
+            .with_state(self.clone())
+    }
+
+    async fn get_project(&self, id: &str) -> ApiResult<(Value, PathBuf)> {
+        if id != "demo" && Uuid::parse_str(id).is_err() {
+            return Err(missing());
+        }
+        let directory = if id == "demo" {
+            self.storage.join("demo")
+        } else {
+            self.storage.join("projects").join(id)
+        };
+        let manifest = directory.join(if id == "demo" {
+            "demo.json"
+        } else {
+            "project.json"
+        });
+        let bytes = fs::read(manifest).await.map_err(|_| missing())?;
+        let value = serde_json::from_slice(&bytes).map_err(|_| missing())?;
+        Ok((value, directory))
+    }
+
+    async fn get_job(&self, id: &str) -> ApiResult<Arc<Job>> {
+        self.jobs.read().await.get(id).cloned().ok_or_else(missing)
+    }
+
+    async fn sweep(&self) {
+        let now = SystemTime::now();
+        let mut jobs = self.jobs.write().await;
+        let mut active = Vec::new();
+        let mut expired = Vec::new();
+        for (id, job) in jobs.iter() {
+            if job.control.view.read().await.state == "running" {
+                active.push(job.directory.clone());
+            } else if now.duration_since(job.created).unwrap_or_default()
+                > Duration::from_secs(86400)
+            {
+                expired.push(id.clone());
+            }
+        }
+        for id in expired {
+            jobs.remove(&id);
+        }
+        drop(jobs);
+        if let Ok(mut entries) = fs::read_dir(self.storage.join("jobs")).await {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                if active.contains(&entry.path())
+                    || Uuid::parse_str(&entry.file_name().to_string_lossy()).is_err()
+                {
+                    continue;
+                }
+                if let Ok(meta) = entry.metadata().await {
+                    if meta.is_dir()
+                        && meta
+                            .modified()
+                            .ok()
+                            .and_then(|t| now.duration_since(t).ok())
+                            .is_some_and(|age| age > Duration::from_secs(86400))
+                    {
+                        let _ = fs::remove_dir_all(entry.path()).await;
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub async fn serve(
+    listener: TcpListener,
+    config: Config,
+    shutdown: CancellationToken,
+) -> Result<()> {
+    let studio = Studio::new(config, listener.local_addr()?.to_string()).await?;
+    let tasks = studio.clone();
+    let signal = shutdown.clone();
+    tokio::spawn(async move {
+        signal.cancelled().await;
+        tasks.shutdown.cancel();
+        for job in tasks.jobs.read().await.values() {
+            job.control.cancel.cancel();
+        }
+    });
+    axum::serve(listener, studio.router())
+        .with_graceful_shutdown(shutdown.cancelled_owned())
+        .await?;
+    Ok(())
+}
+
+async fn protect(State(studio): State<Arc<Studio>>, request: Request, next: Next) -> Response {
+    let host = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok());
+    if host != Some(studio.host.as_str()) {
+        return error(
+            StatusCode::FORBIDDEN,
+            "El editor solo acepta conexiones locales.",
+        )
+        .into_response();
+    }
+    if request.method() != "GET" && request.method() != "HEAD" {
+        let cross_site = request
+            .headers()
+            .get("sec-fetch-site")
+            .is_some_and(|v| v == "cross-site");
+        let invalid_origin = request
+            .headers()
+            .get(header::ORIGIN)
+            .is_some_and(|v| v.to_str().ok() != Some(format!("http://{}", studio.host).as_str()));
+        if cross_site || invalid_origin {
+            return error(
+                StatusCode::FORBIDDEN,
+                "El editor no acepta esta solicitud externa.",
+            )
+            .into_response();
+        }
+    }
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CSP),
+    );
+    response.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
+fn public_project(mut value: Value) -> Value {
+    if let Some(object) = value.as_object_mut() {
+        for key in ["directory", "source", "preview"] {
+            object.remove(key);
+        }
+    }
+    value
+}
+async fn project(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(public_project(studio.get_project(&id).await?.0)))
+}
+
+async fn import_project(
+    State(studio): State<Arc<Studio>>,
+    Query(query): Query<HashMap<String, String>>,
+    request: Request,
+) -> ApiResult<Response> {
+    if request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        != Some("application/octet-stream")
+    {
+        return Err(error(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Selecciona un archivo de video.",
+        ));
+    }
+    if request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok())
+        .is_some_and(|v| v > BYTE_LIMIT)
+    {
+        return Err(error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "El tamaño máximo por video es de 2 GB.",
+        ));
+    }
+    let _permit = studio.imports.clone().try_acquire_owned().map_err(|_| {
+        error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Hay videos en proceso. Inténtalo de nuevo en un momento.",
+        )
+    })?;
+    let id = Uuid::new_v4().to_string();
+    let directory = studio.storage.join("projects").join(&id);
+    fs::create_dir(&directory).await?;
+    let operation = async {
+        let source = directory.join("source.media");
+        let mut file = fs::File::create(&source).await?;
+        let mut uploaded = 0_u64;
+        let mut stream = request.into_body().into_data_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|_| error(StatusCode::BAD_REQUEST, "La transferencia del video se interrumpió."))?;
+            uploaded += chunk.len() as u64;
+            if uploaded > BYTE_LIMIT { return Err(error(StatusCode::PAYLOAD_TOO_LARGE, "El tamaño máximo por video es de 2 GB.")) }
+            file.write_all(&chunk).await?;
+        }
+        file.flush().await?;
+        drop(file);
+        let media = studio.runtime.probe(&source).await?;
+        let preview = if media.browser_ready { "source.media" } else { "preview.mp4" };
+        if !media.browser_ready { studio.runtime.proxy(&media, &source, &directory.join(preview)).await?; }
+        let visuals = studio.runtime.visuals(&media, &source, &directory).await?;
+        let mut value = serde_json::to_value(&media).map_err(anyhow::Error::from)?;
+        let object = value.as_object_mut().unwrap();
+        object.extend(visuals.as_object().unwrap().clone());
+        object.extend(json!({"id":id,"name":clean_name(query.get("name").map(String::as_str).unwrap_or("Video")),"source":"source.media","preview":preview}).as_object().unwrap().clone());
+        fs::write(directory.join("project.json"), serde_json::to_vec(&value).map_err(anyhow::Error::from)?).await?;
+        Ok::<_, ApiError>((StatusCode::CREATED, Json(public_project(value))).into_response())
+    }.await;
+    if operation.is_err() {
+        let _ = fs::remove_dir_all(directory).await;
+    }
+    operation
+}
+
+async fn video(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+    request: Request,
+) -> ApiResult<Response> {
+    let (project, directory) = studio.get_project(&id).await?;
+    send_file(
+        request,
+        safe_child(&directory, &project["preview"])?,
+        "video/mp4",
+        None,
+    )
+    .await
+}
+async fn sprite(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+    request: Request,
+) -> ApiResult<Response> {
+    let (_, directory) = studio.get_project(&id).await?;
+    send_file(
+        request,
+        directory.join(if id == "demo" {
+            "demo-sprite.jpg"
+        } else {
+            "sprite.jpg"
+        }),
+        "image/jpeg",
+        None,
+    )
+    .await
+}
+
+async fn transcribe(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+    request: Request,
+) -> ApiResult<Response> {
+    queue_job(studio, id, request, true).await
+}
+async fn export(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+    request: Request,
+) -> ApiResult<Response> {
+    queue_job(studio, id, request, false).await
+}
+
+async fn queue_job(
+    studio: Arc<Studio>,
+    id: String,
+    request: Request,
+    transcribe: bool,
+) -> ApiResult<Response> {
+    let bytes = axum::body::to_bytes(request.into_body(), JSON_LIMIT)
+        .await
+        .map_err(|_| {
+            error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "La solicitud supera el tamaño admitido.",
+            )
+        })?;
+    let body: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| error(StatusCode::BAD_REQUEST, "La solicitud no es válida."))?;
+    if !body.is_object() {
+        return Err(error(StatusCode::BAD_REQUEST, "La solicitud no es válida."));
+    }
+    let (project, project_dir) = studio.get_project(&id).await?;
+    let media: Media = serde_json::from_value(project.clone()).map_err(anyhow::Error::from)?;
+    if transcribe && !media.has_audio {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "Este video no tiene una pista de audio.",
+        ));
+    }
+    let source = safe_child(&project_dir, &project["source"])?;
+    let captions = if transcribe {
+        Vec::new()
+    } else {
+        normalize_captions(&body["captions"], media.duration)?
+    };
+    if !transcribe && captions.is_empty() {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "Agrega al menos un subtítulo antes de exportar.",
+        ));
+    }
+    let permit = studio.processing.clone().try_acquire_owned().map_err(|_| {
+        error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "El editor está procesando otros archivos. Inténtalo en un momento.",
+        )
+    })?;
+    let id = Uuid::new_v4().to_string();
+    let directory = studio.storage.join("jobs").join(&id);
+    fs::create_dir(&directory).await?;
+    let control = Control {
+        cancel: studio.shutdown.child_token(),
+        view: Arc::new(RwLock::new(JobView {
+            state: "running".into(),
+            label: "Preparando…".into(),
+            progress: None,
+            result: Value::Null,
+            error: None,
+            download: false,
+        })),
+        duration: media.duration,
+    };
+    let name = clean_name(body["name"].as_str().unwrap_or("Video"));
+    let name = Path::new(&name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Video");
+    let job = Arc::new(Job {
+        control,
+        directory,
+        download_name: format!("{name} - subtitulado.mp4"),
+        created: SystemTime::now(),
+    });
+    studio.jobs.write().await.insert(id.clone(), job.clone());
+    tokio::spawn(async move {
+        let _permit = permit;
+        let operation = async {
+            if transcribe {
+                let language = body["language"]
+                    .as_str()
+                    .filter(|s| ["auto", "es", "en", "pt", "fr", "it", "de"].contains(s))
+                    .unwrap_or("auto");
+                Ok(serde_json::to_value(
+                    studio
+                        .runtime
+                        .transcribe(&media, &source, &job.directory, language, &job.control)
+                        .await?,
+                )?)
+            } else {
+                studio
+                    .runtime
+                    .export(
+                        &media,
+                        &source,
+                        &job.directory,
+                        &captions,
+                        &normalize_style(&body["style"]),
+                        &job.control,
+                    )
+                    .await?;
+                Ok::<_, anyhow::Error>(Value::Null)
+            }
+        }
+        .await;
+        let mut view = job.control.view.write().await;
+        if job.control.cancel.is_cancelled() {
+            view.state = "cancelled".into();
+            view.error = Some("El proceso se canceló.".into());
+        } else {
+            match operation {
+                Ok(result) => {
+                    view.state = "done".into();
+                    view.result = result;
+                    view.progress = Some(100.);
+                    view.download = !transcribe;
+                }
+                Err(error) => {
+                    view.state = "failed".into();
+                    view.error = Some(error.to_string());
+                }
+            }
+        }
+        let clean = transcribe || view.state != "done";
+        drop(view);
+        if clean {
+            let _ = fs::remove_dir_all(&job.directory).await;
+        }
+    });
+    Ok((StatusCode::ACCEPTED, Json(json!({"id":id}))).into_response())
+}
+
+async fn job(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+) -> ApiResult<Json<JobView>> {
+    Ok(Json(
+        studio.get_job(&id).await?.control.view.read().await.clone(),
+    ))
+}
+async fn cancel_job(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+) -> ApiResult<Json<Value>> {
+    let job = studio.get_job(&id).await?;
+    let view = job.control.view.read().await;
+    if view.state == "running" {
+        job.control.cancel.cancel();
+    }
+    Ok(Json(json!({"state":view.state})))
+}
+async fn download(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+    request: Request,
+) -> ApiResult<Response> {
+    let job = studio.get_job(&id).await?;
+    if !job.control.view.read().await.download {
+        return Err(missing());
+    }
+    send_file(
+        request,
+        job.directory.join("export.mp4"),
+        "video/mp4",
+        Some(&job.download_name),
+    )
+    .await
+}
+
+async fn static_file(request: Request) -> ApiResult<Response> {
+    if request.method() != "GET" && request.method() != "HEAD" {
+        return Err(missing());
+    }
+    let name = match request.uri().path() {
+        "/" => "index.html",
+        other => other.trim_start_matches('/'),
+    };
+    if name.split('/').any(|s| s == ".." || s.starts_with('.')) || name.contains('\\') {
+        return Err(missing());
+    }
+    let file = PUBLIC.get_file(name).ok_or_else(missing)?;
+    let data = file.contents();
+    let extension = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    let mime = match extension {
+        "html" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json",
+        "png" => "image/png",
+        "jpg" => "image/jpeg",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "woff2" => "font/woff2",
+        "mp4" => "video/mp4",
+        _ => "text/plain; charset=utf-8",
+    };
+    bytes_response(&request, data, mime)
+}
+
+fn byte_range(headers: &HeaderMap, length: u64) -> ApiResult<Option<(u64, u64)>> {
+    let Some(value) = headers.get(header::RANGE) else {
+        return Ok(None);
+    };
+    let invalid = || error(StatusCode::RANGE_NOT_SATISFIABLE, "Rango no válido.");
+    let value = value
+        .to_str()
+        .map_err(|_| invalid())?
+        .strip_prefix("bytes=")
+        .ok_or_else(invalid)?;
+    let (from, to) = value.split_once('-').ok_or_else(invalid)?;
+    if length == 0 {
+        return Err(invalid());
+    }
+    let (start, end) = if from.is_empty() {
+        let suffix: u64 = to.parse().map_err(|_| invalid())?;
+        if suffix == 0 {
+            return Err(invalid());
+        }
+        (length.saturating_sub(suffix), length - 1)
+    } else {
+        let start: u64 = from.parse().map_err(|_| invalid())?;
+        let end = if to.is_empty() {
+            length - 1
+        } else {
+            to.parse::<u64>().map_err(|_| invalid())?.min(length - 1)
+        };
+        (start, end)
+    };
+    if start > end || start >= length {
+        return Err(invalid());
+    }
+    Ok(Some((start, end)))
+}
+
+fn range_error(length: u64) -> Response {
+    (
+        StatusCode::RANGE_NOT_SATISFIABLE,
+        [(header::CONTENT_RANGE, format!("bytes */{length}"))],
+    )
+        .into_response()
+}
+fn bytes_response(request: &Request, data: &'static [u8], mime: &str) -> ApiResult<Response> {
+    let length = data.len() as u64;
+    let range = match byte_range(request.headers(), length) {
+        Ok(value) => value,
+        Err(_) => return Ok(range_error(length)),
+    };
+    let (start, end) = range.unwrap_or((0, length.saturating_sub(1)));
+    let count = if length == 0 { 0 } else { end - start + 1 };
+    let body = if request.method() == "HEAD" || count == 0 {
+        Body::empty()
+    } else {
+        Body::from(Bytes::from_static(&data[start as usize..=end as usize]))
+    };
+    file_response(body, range, length, count, mime, None)
+}
+async fn send_file(
+    request: Request,
+    path: PathBuf,
+    mime: &str,
+    download: Option<&str>,
+) -> ApiResult<Response> {
+    let mut file = fs::File::open(path).await.map_err(|_| missing())?;
+    let meta = file.metadata().await?;
+    if !meta.is_file() {
+        return Err(missing());
+    }
+    let length = meta.len();
+    let range = match byte_range(request.headers(), length) {
+        Ok(value) => value,
+        Err(_) => return Ok(range_error(length)),
+    };
+    let (start, end) = range.unwrap_or((0, length.saturating_sub(1)));
+    let count = if length == 0 { 0 } else { end - start + 1 };
+    file.seek(std::io::SeekFrom::Start(start)).await?;
+    let body = if request.method() == "HEAD" || count == 0 {
+        Body::empty()
+    } else {
+        Body::from_stream(ReaderStream::new(file.take(count)))
+    };
+    file_response(body, range, length, count, mime, download)
+}
+fn file_response(
+    body: Body,
+    range: Option<(u64, u64)>,
+    length: u64,
+    count: u64,
+    mime: &str,
+    download: Option<&str>,
+) -> ApiResult<Response> {
+    let mut response = Response::builder()
+        .status(if range.is_some() {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        })
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_LENGTH, count)
+        .header(header::ACCEPT_RANGES, "bytes");
+    if let Some((start, end)) = range {
+        response = response.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{end}/{length}"),
+        );
+    }
+    if let Some(name) = download {
+        let ascii: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_graphic() && c != '"' && c != '\\' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let unicode: String = name
+            .as_bytes()
+            .iter()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(b) {
+                    (*b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect();
+        response = response.header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{unicode}"),
+        );
+    }
+    response
+        .body(body)
+        .map_err(|e| ApiError::from(anyhow::Error::from(e)))
+}
+
+fn clean_name(value: &str) -> String {
+    let name: String = value
+        .chars()
+        .map(|c| {
+            if c.is_control() || "<>:\"/\\|?*".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let name: String = name.trim().chars().take(110).collect();
+    if name.is_empty() {
+        "Video".into()
+    } else {
+        name
+    }
+}
+fn absolute(path: &Path) -> Result<PathBuf> {
+    Ok(if path.is_absolute() {
+        path.to_owned()
+    } else {
+        std::env::current_dir()?.join(path)
+    })
+}
+fn safe_child(directory: &Path, name: &Value) -> ApiResult<PathBuf> {
+    let name = name.as_str().ok_or_else(missing)?;
+    let path = Path::new(name);
+    if name.is_empty()
+        || path.components().count() != 1
+        || !matches!(path.components().next(), Some(Component::Normal(_)))
+        || name.contains(['/', '\\', ':'])
+    {
+        return Err(missing());
+    }
+    Ok(directory.join(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    #[test]
+    fn ranges_support_seek_suffix_and_reject_invalid_values() {
+        for (value, expected) in [
+            ("bytes=2-5", Some((2, 5))),
+            ("bytes=8-", Some((8, 9))),
+            ("bytes=-3", Some((7, 9))),
+            ("bytes=0-999", Some((0, 9))),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::RANGE, value.parse().unwrap());
+            assert_eq!(byte_range(&headers, 10).unwrap(), expected);
+        }
+        for value in [
+            "bytes=10-",
+            "bytes=5-2",
+            "bytes=-0",
+            "bytes=0-1,4-5",
+            "bytes=-",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::RANGE, value.parse().unwrap());
+            assert!(byte_range(&headers, 10).is_err());
+        }
+        assert!(safe_child(Path::new("."), &json!("../private")).is_err());
+    }
+
+    #[tokio::test]
+    async fn serves_editor_demo_and_rejects_cross_origin_writes() {
+        let temp = tempfile::tempdir().unwrap();
+        let studio = Studio::new(
+            Config {
+                storage: temp.path().into(),
+                runtime: temp.path().into(),
+            },
+            "127.0.0.1:3000".into(),
+        )
+        .await
+        .unwrap();
+        let app = studio.router();
+        for path in ["/", "/studio.js", "/api/status", "/api/projects/demo"] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .header("host", "127.0.0.1:3000")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+        }
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/projects/demo/video")
+                    .header("host", "127.0.0.1:3000")
+                    .header("range", "bytes=0-31")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), 100)
+                .await
+                .unwrap()
+                .len(),
+            32
+        );
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/projects")
+                    .header("host", "127.0.0.1:3000")
+                    .header("origin", "https://other.invalid")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/status")
+                    .header("host", "other.invalid")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        studio.shutdown.cancel();
+    }
+}

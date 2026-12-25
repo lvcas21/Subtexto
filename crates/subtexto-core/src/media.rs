@@ -1,0 +1,519 @@
+use crate::captions::{self, Caption, Style};
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tokio::{
+    fs,
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    sync::RwLock,
+};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone)]
+pub struct Runtime {
+    pub root: PathBuf,
+    pub shutdown: CancellationToken,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Media {
+    pub duration: f64,
+    pub width: f64,
+    pub height: f64,
+    pub has_audio: bool,
+    pub video_index: u64,
+    pub audio_index: Option<u64>,
+    pub browser_ready: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct JobView {
+    pub state: String,
+    pub label: String,
+    pub progress: Option<f64>,
+    pub result: Value,
+    pub error: Option<String>,
+    pub download: bool,
+}
+
+#[derive(Clone)]
+pub struct Control {
+    pub cancel: CancellationToken,
+    pub view: Arc<RwLock<JobView>>,
+    pub duration: f64,
+}
+
+impl Control {
+    pub async fn label(&self, value: &str) {
+        self.view.write().await.label = value.into();
+    }
+}
+
+impl Runtime {
+    fn executable(&self, name: &str) -> PathBuf {
+        let key = format!(
+            "SUBTEXTO_{}",
+            if name == "whisper-cli" {
+                "WHISPER"
+            } else {
+                name
+            }
+        );
+        if let Some(path) = std::env::var_os(key.to_uppercase()) {
+            return path.into();
+        }
+        let os = match std::env::consts::OS {
+            "windows" => "win32",
+            "macos" => "darwin",
+            other => other,
+        };
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "x64",
+            "aarch64" => "arm64",
+            other => other,
+        };
+        let binary = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        let path = self.root.join(format!("{os}-{arch}")).join(&binary);
+        if path.is_file() {
+            path
+        } else {
+            binary.into()
+        }
+    }
+
+    pub async fn run(
+        &self,
+        name: &str,
+        args: &[String],
+        cwd: Option<&Path>,
+        control: Option<&Control>,
+    ) -> Result<Vec<u8>> {
+        let cancel = control
+            .map(|c| c.cancel.clone())
+            .unwrap_or_else(|| self.shutdown.clone());
+        if cancel.is_cancelled() {
+            bail!("El proceso se canceló.")
+        }
+        let mut command = Command::new(self.executable(name));
+        command
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
+        #[cfg(windows)]
+        command.creation_flags(0x08000000);
+        let mut child = command.spawn().with_context(|| {
+            format!("No se pudo iniciar {name}. Comprueba los componentes de runtime.")
+        })?;
+        let stdout = child.stdout.take().unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        let output_task = tokio::spawn(async move {
+            let mut output = Vec::new();
+            let mut limited = stdout.take(8 * 1024 * 1024);
+            limited.read_to_end(&mut output).await?;
+            tokio::io::copy(&mut limited.into_inner(), &mut tokio::io::sink()).await?;
+            Ok::<_, std::io::Error>(output)
+        });
+        let progress = control.cloned();
+        let error_task = tokio::spawn(async move {
+            let mut buffer = [0; 4096];
+            let mut diagnostic = String::new();
+            let mut pending = String::new();
+            loop {
+                let count = stderr.read(&mut buffer).await?;
+                if count == 0 {
+                    break;
+                }
+                let text = String::from_utf8_lossy(&buffer[..count]);
+                diagnostic.push_str(&text);
+                if diagnostic.len() > 12_000 {
+                    diagnostic = diagnostic
+                        .chars()
+                        .rev()
+                        .take(6000)
+                        .collect::<String>()
+                        .chars()
+                        .rev()
+                        .collect();
+                }
+                pending.push_str(&text);
+                if let Some(control) = &progress {
+                    for line in pending.split(['\r', '\n']) {
+                        let value = if let Some((_, rest)) = line.split_once("progress") {
+                            rest.split_once('=')
+                                .and_then(|(_, n)| {
+                                    n.trim().trim_end_matches('%').trim().parse::<f64>().ok()
+                                })
+                                .map(|n| n.clamp(2., 99.))
+                        } else if let Some(n) = line.strip_prefix("out_time_us=") {
+                            n.parse::<f64>()
+                                .ok()
+                                .map(|n| (n / 10_000. / control.duration).clamp(0., 99.))
+                        } else {
+                            None
+                        };
+                        if let Some(value) = value {
+                            control.view.write().await.progress = Some(value);
+                        }
+                    }
+                }
+                pending = pending
+                    .rsplit(['\r', '\n'])
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .take(8192)
+                    .collect();
+            }
+            Ok::<_, std::io::Error>(diagnostic)
+        });
+        let status = tokio::select! {
+            result = child.wait() => result?,
+            _ = cancel.cancelled() => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                let _ = output_task.await;
+                let _ = error_task.await;
+                bail!("El proceso se canceló.")
+            }
+        };
+        let output = output_task.await??;
+        let error = error_task.await??;
+        if !status.success() {
+            bail!("{name}: {}", error.trim())
+        }
+        Ok(output)
+    }
+
+    pub async fn probe(&self, file: &Path) -> Result<Media> {
+        let output = self
+            .run(
+                "ffprobe",
+                &strings(&[
+                    "-v",
+                    "error",
+                    "-show_streams",
+                    "-show_format",
+                    "-of",
+                    "json",
+                    &file.to_string_lossy(),
+                ]),
+                None,
+                None,
+            )
+            .await?;
+        let value: Value = serde_json::from_slice(&output)?;
+        let streams = value["streams"]
+            .as_array()
+            .context("El archivo no contiene pistas de video.")?;
+        let video = streams
+            .iter()
+            .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1)
+            .context("El archivo no contiene video.")?;
+        let audio = streams.iter().find(|s| s["codec_type"] == "audio");
+        let duration = number(&value["format"]["duration"])
+            .or_else(|| number(&video["duration"]))
+            .context("No se pudo leer la duración del video.")?;
+        let width = number(&video["width"]).unwrap_or(0.);
+        let height = number(&video["height"]).unwrap_or(0.);
+        if !duration.is_finite() || duration < 0.1 || width <= 0. || height <= 0. {
+            bail!("El archivo debe contener un video reproducible.")
+        }
+        let rotation = video["side_data_list"]
+            .as_array()
+            .and_then(|items| items.iter().find_map(|item| number(&item["rotation"])))
+            .or_else(|| number(&video["tags"]["rotate"]))
+            .unwrap_or(0.)
+            .abs()
+            % 180.;
+        let sar = video["sample_aspect_ratio"]
+            .as_str()
+            .and_then(|s| s.split_once(':'))
+            .and_then(|(a, b)| Some((a.parse::<f64>().ok()?, b.parse::<f64>().ok()?)))
+            .filter(|(a, b)| *a > 0. && *b > 0.);
+        let width = sar.map(|(a, b)| (width * a / b).round()).unwrap_or(width);
+        let (width, height) = if rotation == 90. {
+            (height, width)
+        } else {
+            (width, height)
+        };
+        Ok(Media {
+            duration,
+            width,
+            height,
+            has_audio: audio.is_some(),
+            video_index: video["index"].as_u64().unwrap_or(0),
+            audio_index: audio.and_then(|a| a["index"].as_u64()),
+            browser_ready: video["codec_name"] == "h264"
+                && video["pix_fmt"] == "yuv420p"
+                && value["format"]["format_name"]
+                    .as_str()
+                    .unwrap_or("")
+                    .split(',')
+                    .any(|s| s == "mov")
+                && audio.is_none_or(|a| a["codec_name"] == "aac" || a["codec_name"] == "mp3"),
+        })
+    }
+
+    pub async fn proxy(&self, media: &Media, source: &Path, output: &Path) -> Result<()> {
+        let mut args = input_args(media, source);
+        args.extend(strings(&[
+            "-vf",
+            "scale=w=1280:h=720:force_original_aspect_ratio=decrease:force_divisible_by=2",
+            "-c:v",
+            "libx264",
+            "-crf",
+            "23",
+            "-preset",
+            "veryfast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            &output.to_string_lossy(),
+        ]));
+        self.run("ffmpeg", &args, None, None).await?;
+        Ok(())
+    }
+
+    pub async fn visuals(&self, media: &Media, source: &Path, directory: &Path) -> Result<Value> {
+        let sprite = directory.join("sprite.jpg");
+        let raw = directory.join("waveform.raw");
+        let filter = format!("fps=fps={}:start_time=0:round=up,scale=160:90:force_original_aspect_ratio=increase,crop=160:90,setsar=1,tile=12x1:nb_frames=12", 12. / media.duration);
+        let sprite_args = strings(&[
+            "-v",
+            "error",
+            "-nostdin",
+            "-y",
+            "-i",
+            &source.to_string_lossy(),
+            "-map",
+            &format!("0:{}", media.video_index),
+            "-an",
+            "-vf",
+            &filter,
+            "-vframes",
+            "1",
+            "-q:v",
+            "4",
+            &sprite.to_string_lossy(),
+        ]);
+        let wave_args = strings(&[
+            "-v",
+            "error",
+            "-nostdin",
+            "-y",
+            "-i",
+            &source.to_string_lossy(),
+            "-map",
+            &format!("0:{}", media.audio_index.unwrap_or(0)),
+            "-af",
+            "aresample=async=1:first_pts=0",
+            "-ac",
+            "1",
+            "-ar",
+            "2000",
+            "-f",
+            "s16le",
+            &raw.to_string_lossy(),
+        ]);
+        let sprite_task = self.run("ffmpeg", &sprite_args, None, None);
+        let wave_task = async {
+            if media.has_audio {
+                self.run("ffmpeg", &wave_args, None, None).await.map(|_| ())
+            } else {
+                Ok(())
+            }
+        };
+        let (_, wave_result) = tokio::join!(sprite_task, wave_task);
+        let mut peaks = vec![0_f64; 1400];
+        if media.has_audio && wave_result.is_ok() {
+            let mut file = fs::File::open(&raw).await?;
+            let mut buffer = [0; 8192];
+            let mut pending = Vec::new();
+            let mut index = 0_u64;
+            let expected = (media.duration * 2000.).ceil().max(1.) as u64;
+            loop {
+                let count = file.read(&mut buffer).await?;
+                if count == 0 {
+                    break;
+                }
+                pending.extend_from_slice(&buffer[..count]);
+                for sample in pending.chunks_exact(2) {
+                    let bucket = (index * 1400 / expected).min(1399) as usize;
+                    let value = (i16::from_le_bytes([sample[0], sample[1]]) as f64 / 32768.).abs();
+                    peaks[bucket] = peaks[bucket].max(value);
+                    index += 1;
+                }
+                let consumed = pending.len() / 2 * 2;
+                pending.drain(..consumed);
+            }
+        }
+        let _ = fs::remove_file(raw).await;
+        let high = peaks.iter().copied().fold(0.12_f64, f64::max);
+        let waveform: Vec<f64> = peaks
+            .iter()
+            .map(|p| (1000. * (p / high).sqrt()).round() / 1000.)
+            .collect();
+        Ok(json!({ "waveform": waveform, "hasSprite": sprite.is_file(), "spriteCount": 12 }))
+    }
+
+    pub async fn transcribe(
+        &self,
+        media: &Media,
+        source: &Path,
+        directory: &Path,
+        language: &str,
+        control: &Control,
+    ) -> Result<Vec<Caption>> {
+        if !media.has_audio {
+            bail!("Este video no tiene una pista de audio.")
+        }
+        let model = std::env::var_os("SUBTEXTO_MODEL")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.root.join("models/ggml-base-q5_1.bin"));
+        if !model.is_file() {
+            bail!("No se encontró el modelo de voz en runtime/models.")
+        }
+        let audio = directory.join("speech.wav");
+        control.label("Preparando el audio…").await;
+        self.run(
+            "ffmpeg",
+            &strings(&[
+                "-v",
+                "error",
+                "-nostdin",
+                "-y",
+                "-i",
+                &source.to_string_lossy(),
+                "-map",
+                &format!("0:{}", media.audio_index.unwrap_or(0)),
+                "-af",
+                "aresample=async=1:first_pts=0",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                &audio.to_string_lossy(),
+            ]),
+            None,
+            Some(control),
+        )
+        .await?;
+        control.label("Reconociendo la voz…").await;
+        control.view.write().await.progress = Some(2.);
+        let output = directory.join("transcript");
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get().saturating_sub(1).clamp(1, 6))
+            .unwrap_or(1)
+            .to_string();
+        self.run(
+            "whisper-cli",
+            &strings(&[
+                "-m",
+                &model.to_string_lossy(),
+                "-l",
+                language,
+                "-ng",
+                "-t",
+                &threads,
+                "-sow",
+                "-ml",
+                "43",
+                "-oj",
+                "-pp",
+                "-of",
+                &output.to_string_lossy(),
+                "-f",
+                &audio.to_string_lossy(),
+            ]),
+            None,
+            Some(control),
+        )
+        .await?;
+        captions::read_whisper(
+            &serde_json::from_slice(&fs::read(directory.join("transcript.json")).await?)?,
+            media.duration,
+        )
+    }
+
+    pub async fn export(
+        &self,
+        media: &Media,
+        source: &Path,
+        directory: &Path,
+        captions: &[Caption],
+        style: &Style,
+        control: &Control,
+    ) -> Result<PathBuf> {
+        let mut file = fs::File::create(directory.join("subtitles.ass")).await?;
+        file.write_all(captions::to_ass(captions, style, media.width, media.height).as_bytes())
+            .await?;
+        file.flush().await?;
+        drop(file);
+        let output = directory.join("export.mp4");
+        control.label("Integrando subtítulos en el video…").await;
+        let mut args = input_args(media, source);
+        args.extend(strings(&[
+            "-progress",
+            "pipe:2",
+            "-vf",
+            "scale=ceil(iw/2)*2:ceil(ih/2)*2,ass=subtitles.ass",
+            "-c:v",
+            "libx264",
+            "-crf",
+            "19",
+            "-preset",
+            "veryfast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+            &output.to_string_lossy(),
+        ]));
+        self.run("ffmpeg", &args, Some(directory), Some(control))
+            .await?;
+        Ok(output)
+    }
+}
+
+fn strings(values: &[&str]) -> Vec<String> {
+    values.iter().map(|s| (*s).into()).collect()
+}
+fn number(value: &Value) -> Option<f64> {
+    value.as_f64().or_else(|| value.as_str()?.parse().ok())
+}
+fn input_args(media: &Media, source: &Path) -> Vec<String> {
+    let mut args = strings(&[
+        "-v",
+        "error",
+        "-nostdin",
+        "-y",
+        "-i",
+        &source.to_string_lossy(),
+        "-map",
+        &format!("0:{}", media.video_index),
+    ]);
+    if let Some(index) = media.audio_index {
+        args.extend(strings(&["-map", &format!("0:{index}")]));
+    }
+    args
+}

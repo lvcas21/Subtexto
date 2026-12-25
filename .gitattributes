@@ -6,6 +6,7 @@
 *.md text eol=lf
 *.yml text eol=lf
 *.png binary
+*.ico binary
 *.jpg binary
 *.webp binary
 *.mp4 binary
