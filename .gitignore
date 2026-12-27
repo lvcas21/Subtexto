@@ -23,6 +23,12 @@
 /resources/runtime/linux-x64/
 /resources/runtime/darwin-*/
 
+# Binarios locales de clones anteriores, pendientes de trasladar
+/resources/app/runtime/models/*.bin
+/resources/app/runtime/win32-x64/
+/resources/app/runtime/linux-x64/
+/resources/app/runtime/darwin-*/
+
 # Credenciales y archivos de trabajo
 .env
 .env.*

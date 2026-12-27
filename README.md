@@ -45,7 +45,9 @@ No hay dependencias npm; los comandos npm requieren Node solo como lanzador de d
 
 Para `test:ui` y `test:silence` instala Playwright con `npm install --prefix .tools/browser-tests --no-save --package-lock=false playwright@1`. Las pruebas usan Chrome instalado en su ubicación estándar de Windows.
 
-Los binarios de procesamiento y el modelo no se guardan en Git. En esta carpeta ya están presentes en `resources/runtime`. En un clon nuevo coloca:
+Al actualizar un clon existente, Git conserva los binarios y el modelo ignorados en `resources/app/runtime`. Traslada sus carpetas de plataforma (por ejemplo `win32-x64`) y `models` a `resources/runtime`, junto a las licencias que ya aparecen en la ruta nueva. Como alternativa para desarrollo, configura `SUBTEXTO_RUNTIME` con la ruta anterior. Las pruebas de interfaz y silencios respetan esa variable y las rutas individuales `SUBTEXTO_FFMPEG` y `SUBTEXTO_FFPROBE`. Antes de empaquetar, coloca los recursos en `resources/runtime`, que es la ruta incluida por Tauri.
+
+Los binarios de procesamiento y el modelo no se guardan en Git. En esta copia ya están presentes en `resources/runtime`. En un clon nuevo coloca:
 
 ```text
 resources/runtime/
