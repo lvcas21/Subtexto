@@ -56,7 +56,7 @@ Dependencias: ninguna. Configuración autorizada por el propietario. [Issue #12]
 
 ## C1 — Retirar el código antiguo y ordenar los recursos
 
-Estado actual: en revisión al abrir la PR de limpieza. Interfaz en `ui/`, runtime en `resources/runtime/`, backend Node/Electron retirado. La distribución Electron local se archiva en `.tools/legacy-electron`, ignorada por Git.
+Estado actual: en revisión en la [PR #14](https://github.com/lvcas21/Subtexto/pull/14). Interfaz en `ui/`, runtime en `resources/runtime/`, backend Node/Electron retirado. La distribución Electron local se archiva en `.tools/legacy-electron`, ignorada por Git.
 
 Dependencias: ninguna. Prioridad: alta.
 
@@ -138,20 +138,11 @@ Dependencias: F1. Prioridad: media-alta.
 
 **Aceptación:** se percibe una diferencia clara frente a la colección actual; selección y cambios persistentes por proyecto; ningún diseño desplaza los subtítulos ni altera los tiempos; resultado validado en MP4 y video vertical. SRT seguirá conteniendo texto y tiempos.
 
-## U0 — Acordar la distribución de actualizaciones
+## U0 — Distribución mediante GitHub Releases
 
-Dependencias: decisión del propietario. Prioridad: bloqueante para U1.
+Estado: completado. El propietario confirmó GitHub Releases de lvcas21/Subtexto como canal. Instaladores, manifiesto y firmas se publicarán como assets de los releases estables al implementar U1. No se requieren credenciales del desarrollador en el EXE.
 
-Al elaborar el plan, el repositorio y sus releases eran privados. La comprobación más reciente informa que el repositorio ahora es público; este trabajo no cambió su visibilidad. Confirmar el canal definitivo y el acceso de los clientes a los artefactos antes de configurar el actualizador. **No se incrustará un PAT o credencial personal de GitHub en la aplicación.**
-
-Opciones para decidir antes de conectar la producción:
-
-1. Mantener código privado y publicar únicamente instaladores/manifiestos firmados en un repositorio o alojamiento de distribución público. Requiere autorización explícita para hacer públicos esos artefactos.
-2. Mantener también las descargas privadas y usar un servicio de distribución con acceso para clientes. Las credenciales de GitHub permanecen en el servidor; definir alojamiento y autenticación de clientes.
-
-La configuración actual no se cambia durante la planificación. La elección debe quedar registrada con responsable, URL de producción, audiencia y mantenimiento del canal.
-
-**Aceptación:** un cliente sin credenciales del desarrollador puede comprobar y descargar una actualización según la modalidad elegida; no se publica el código ni se cambia la privacidad sin autorización.
+[Issue #8 cerrado](https://github.com/lvcas21/Subtexto/issues/8). U1 conserva sus dependencias C1 y P1.
 
 ## U1 — Actualizador Rust y publicación de artefactos firmados
 
@@ -201,7 +192,7 @@ Límite recomendado: una tarea de implementación en curso por responsable. Para
 
 | Por definir / bloqueado | Backlog | En curso | En revisión | Hecho |
 | --- | --- | --- | --- | --- |
-| U0: canal de actualización para clientes | C1, P1, P2, T1, F1, F2, U1, U2, Q1 | — | Plan pendiente de aprobación; D1: flujo de PRs | — |
+| — | P1, P2, T1, F1, F2, U1, U2, Q1 | — | C1: limpieza (PR #14) | D1, U0 |
 
 ### Estado de GitHub Projects
 
@@ -215,7 +206,7 @@ Acceso verificado y tablero creado: [**Subtexto — Roadmap: Kanban**](https://g
 ## Decisiones y fuentes de referencia
 
 - Confirmado por el usuario: varios proyectos independientes, **un video por proyecto**.
-- Pendiente: modalidad de distribución de actualizaciones para clientes; no cambiar la privacidad del repositorio durante este trabajo.
+- Confirmado: GitHub Releases como canal de distribución para clientes.
 - Pendiente para implementación: aprobación visual de la selección de fuentes y diseños, usando muestras comparables.
 - Completado: acceso a GitHub Projects, tablero privado y tarjetas con sus estados iniciales.
 - [Actualizador oficial de Tauri: firmas, endpoints y artefactos](https://v2.tauri.app/plugin/updater/).
