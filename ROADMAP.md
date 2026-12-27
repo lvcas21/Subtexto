@@ -72,6 +72,9 @@ Dependencias: ninguna. Prioridad: alta.
 
 ## P1 — Guardado y migración de proyectos en Rust
 
+Implementación autorizada en la rama feat/3-persistent-projects. Documentación de
+formatos, migración y recuperación en [docs/PROJECTS.md](docs/PROJECTS.md).
+
 Dependencias: C1. Prioridad: alta.
 
 - Definir un manifiesto versionado por proyecto: ID, nombre, video, subtítulos y palabras, estilo, idioma, fechas, posición del reproductor y revisiones de medios.

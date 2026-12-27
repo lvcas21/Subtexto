@@ -90,6 +90,7 @@ enum Operation {
 }
 
 pub struct Studio {
+    documents: crate::projects::Store,
     storage: PathBuf,
     runtime: Runtime,
     jobs: RwLock<HashMap<String, Arc<Job>>>,
@@ -143,6 +144,7 @@ impl Studio {
             fs::write(storage.join("demo").join(name), file.contents()).await?;
         }
         let studio = Arc::new(Self {
+            documents: crate::projects::Store::new(storage.clone()),
             storage,
             runtime,
             jobs: RwLock::new(HashMap::new()),
@@ -170,7 +172,12 @@ impl Studio {
                 "/api/status",
                 get(|| async { Json(json!({"ready":true,"local":true,"windowsDownload":false})) }),
             )
-            .route("/api/projects", post(import_project))
+            .route("/api/projects", get(project_list).post(import_project))
+            .route("/api/session", get(get_session).post(set_session))
+            .route(
+                "/api/projects/{id}/editor",
+                get(editor_document).put(save_document),
+            )
             .route("/api/projects/{id}", get(project))
             .route("/api/projects/{id}/video", get(video))
             .route("/api/projects/{id}/sprite", get(sprite))
@@ -313,6 +320,82 @@ async fn protect(State(studio): State<Arc<Studio>>, request: Request, next: Next
         HeaderValue::from_static("nosniff"),
     );
     response
+}
+
+fn document_error(error: anyhow::Error) -> ApiError {
+    if error.is::<crate::projects::Conflict>() {
+        return ApiError(StatusCode::CONFLICT, error.to_string());
+    }
+    ApiError::from(error)
+}
+
+async fn project_list(State(studio): State<Arc<Studio>>) -> ApiResult<Json<Value>> {
+    Ok(Json(studio.documents.list().await.map_err(document_error)?))
+}
+
+async fn get_session(State(studio): State<Arc<Studio>>) -> ApiResult<Json<Value>> {
+    Ok(Json(
+        studio
+            .documents
+            .session(None)
+            .await
+            .map_err(document_error)?,
+    ))
+}
+
+async fn document_body(request: Request) -> ApiResult<Value> {
+    let bytes = axum::body::to_bytes(request.into_body(), JSON_LIMIT)
+        .await
+        .map_err(|_| {
+            error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "El proyecto supera el tamaño admitido.",
+            )
+        })?;
+    serde_json::from_slice(&bytes)
+        .map_err(|_| error(StatusCode::BAD_REQUEST, "Documento no válido."))
+}
+
+async fn set_session(
+    State(studio): State<Arc<Studio>>,
+    request: Request,
+) -> ApiResult<Json<Value>> {
+    let body = document_body(request).await?;
+    let id = body["id"].as_str().ok_or_else(missing)?;
+    studio.get_project(id).await?;
+    Ok(Json(
+        studio
+            .documents
+            .session(Some(id))
+            .await
+            .map_err(document_error)?,
+    ))
+}
+
+async fn editor_document(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+) -> ApiResult<Json<Value>> {
+    studio.get_project(&id).await?;
+    Ok(Json(
+        studio.documents.load(&id).await.map_err(document_error)?,
+    ))
+}
+
+async fn save_document(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+    request: Request,
+) -> ApiResult<Json<Value>> {
+    studio.get_project(&id).await?;
+    let body = document_body(request).await?;
+    Ok(Json(
+        studio
+            .documents
+            .save(&id, &body)
+            .await
+            .map_err(document_error)?,
+    ))
 }
 
 fn public_project(mut value: Value) -> Value {
@@ -548,6 +631,7 @@ async fn queue_job(
     let control = Control {
         cancel: studio.shutdown.child_token(),
         view: Arc::new(RwLock::new(JobView {
+            project_id: project["id"].as_str().unwrap_or("").into(),
             state: "running".into(),
             label: "Preparando…".into(),
             progress: None,

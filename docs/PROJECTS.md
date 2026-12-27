@@ -1,0 +1,74 @@
+# Persistencia de proyectos
+
+El editor guarda automáticamente sus cambios mediante Rust. Cada proyecto lógico
+tiene un documento editor.json, con schemaVersion 1, dentro de su carpeta de datos.
+Conserva nombre, subtítulos y palabras, estilo, idioma, selección, posición de
+reproducción, fechas y la versión de medios activa.
+
+Los archivos project.json existentes conservan los metadatos de medios. No se
+reescriben para guardar las ediciones. Los cortes de silencios pueden tener un
+identificador físico diferente, pero pertenecen al mismo proyecto lógico siguiendo
+la relación original. La restauración selecciona de nuevo los medios anteriores.
+
+## Guardado y recuperación
+
+- Rust serializa los guardados y comprueba la revisión y generación esperadas. La
+  generación cambia al recuperar un respaldo, invalidando los clientes anteriores.
+  Un cliente atrasado
+  recibe HTTP 409 y no reemplaza los cambios recientes de otro cliente.
+- Cada escritura prepara un archivo temporal, sincroniza su contenido y sustituye
+  el documento. El estado anterior se conserva en editor.json.bak.
+- Si el documento está dañado y el respaldo es válido, se conserva una copia del
+  archivo dañado y se restaura el respaldo. Puede recuperarse el guardado anterior.
+- Un esquema más reciente que el admitido produce un error. No se reescribe usando
+  valores predeterminados. Los documentos dañados sin respaldo tampoco se reinician.
+- El navegador conserva una caché por proyecto y el último borrador activo. Los
+  cambios pendientes tras una interrupción se recuperan cuando su revisión coincide
+  con el disco o continúan una escritura anterior del mismo editor.
+- Ante un conflicto se prioriza el disco y se conserva el borrador en una entrada
+  subtexto-conflict-v2 del almacenamiento del navegador. Un fallo de apertura conserva
+  el borrador pendiente en subtexto-recovery-v2 antes de mostrar el ejemplo.
+
+## Migración
+
+Los proyectos de la versión anterior se reconocen desde sus carpetas y UUID.
+El catálogo se reconstruye al consultar los manifiestos existentes. Las variantes
+con una relación original no se convierten en proyectos separados del catálogo.
+
+El borrador disponible en subtexto-project-v1 se importa una vez si el proyecto
+todavía no tiene ediciones persistidas. Se conserva una copia en
+subtexto-project-v1-backup y una copia por proyecto en el navegador. Rust conserva
+el borrador recibido en legacy-browser.json, también cuando ya existe un guardado
+más reciente. Un borrador diferente se conserva en un archivo adicional.
+Un borrador antiguo no sobrescribe un proyecto que ya
+tenga cambios guardados en disco. No se pueden recuperar correcciones que nunca
+se guardaron y que tampoco permanezcan en el navegador.
+
+La sesión activa se guarda en session.json. Una ventana nueva puede reabrir el
+proyecto activo sin depender de su localStorage. Se conservan las rutas de datos
+anteriores del servidor y de Tauri. No se borran videos ni variantes al migrar.
+
+## API de la base para la biblioteca
+
+| Método | Ruta | Resultado |
+| --- | --- | --- |
+| GET | /api/projects | Documentos de proyectos lógicos, agrupando variantes |
+| GET | /api/projects/{id}/editor | Documento editable del proyecto lógico |
+| PUT | /api/projects/{id}/editor | Guarda con revisión esperada y versión de medios |
+| GET | /api/session | Último identificador de medios abierto |
+| POST | /api/session | Selecciona un identificador existente |
+
+Las rutas de reproducción, exportación y transcripción mantienen los identificadores
+físicos de medios. Los trabajos informan projectId para asociar cada respuesta a su
+video y el editor evita aplicar una transcripción tardía al proyecto equivocado.
+
+La pantalla de biblioteca y sus acciones de abrir, renombrar, duplicar y archivar
+corresponden a P2. P1 aporta el guardado y las rutas que utilizará esa pantalla.
+
+## Pruebas
+
+npm run test:projects prueba la migración, guardados fallidos, reapertura tras
+reiniciar Rust con un navegador sin caché, separación A/B y conflictos HTTP 409.
+El mismo script se ejecuta en el check Media and browser tests. Los tests Rust
+también cubren respaldos, escrituras fallidas, concurrencia, esquemas futuros y
+agrupación/restauración de versiones de medios.

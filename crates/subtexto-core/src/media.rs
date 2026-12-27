@@ -41,6 +41,8 @@ fn default_frame_rate() -> f64 {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct JobView {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
     pub state: String,
     pub label: String,
     pub progress: Option<f64>,
