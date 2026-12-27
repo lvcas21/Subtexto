@@ -72,3 +72,27 @@ reiniciar Rust con un navegador sin cachÃ©, separaciÃ³n A/B y conflictos HTTP 40
 El mismo script se ejecuta en el check Media and browser tests. Los tests Rust
 tambiÃ©n cubren respaldos, escrituras fallidas, concurrencia, esquemas futuros y
 agrupaciÃ³n/restauraciÃ³n de versiones de medios.
+
+## Biblioteca de proyectos (P2)
+
+Proyectos permite crear un proyecto vacío, adjuntar un video, abrir, renombrar,
+duplicar, archivar y mover a una papelera recuperable. Duplicar copia los medios:
+los cambios del original no afectan a la copia. La copia comienza con el estado
+actual; el historial de versiones permanece en el proyecto original.
+
+Reemplazar video requiere confirmación y vacía los subtítulos. El medio anterior
+queda conservado como original. Revincular está disponible cuando falta el archivo
+administrado; exige la misma duración (tolerancia de 100 ms) y conserva texto y estilo.
+Archivar y enviar a la papelera son cambios de estado, nunca borrados de videos.
+Los proyectos archivados o eliminados deben restaurarse antes de editarlos.
+
+GET /api/library devuelve resúmenes, disponibilidad y procesos activos por proyecto.
+POST /api/library crea un proyecto vacío. PATCH /api/library/{id} exige revisión y
+generación esperadas; POST /api/library/{id}/duplicate crea una copia independiente.
+La importación admite projectId, revision y mode para reemplazar o revincular medios.
+
+Puede abrirse otro proyecto durante una transcripción. El resultado se guarda en
+su proyecto de origen si sus subtítulos y video siguen siendo los mismos. Ante un
+conflicto, se conserva un resultado pendiente en el navegador y se ofrece aplicarlo
+al reabrir. Los cortes y exportaciones mantienen sus diálogos de progreso hasta
+terminar; sus operaciones incompatibles se bloquean sobre el mismo proyecto.

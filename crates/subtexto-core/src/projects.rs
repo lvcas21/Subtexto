@@ -204,6 +204,9 @@ impl Store {
             bail!(Conflict("La versión del documento no está admitida."));
         }
         let old = self.load_inner(media_id).await?;
+        if old["deleted"] == true || old["archived"] == true {
+            bail!(Conflict("Restaura el proyecto antes de editarlo."));
+        }
         // Keep the supplied legacy draft even when a newer durable edit wins.
         if body["migration"] == true {
             let directory = self.directory(old["projectId"].as_str().unwrap())?;
@@ -361,6 +364,119 @@ impl Store {
         projects.sort_by_key(|p| std::cmp::Reverse(p["updatedAt"].as_u64().unwrap_or(0)));
         Ok(json!(projects))
     }
+    pub async fn create_empty(&self, name: &str) -> Result<Value> {
+        let id = Uuid::new_v4().to_string();
+        let directory = self.directory(&id)?;
+        fs::create_dir(&directory).await?;
+        atomic(
+            &directory.join("project.json"),
+            &json!({
+                "id":id,"name":name.chars().take(80).collect::<String>(),"empty":true,
+                "duration":0,"width":16,"height":9,"frameRate":30,"hasAudio":false,
+                "hasSprite":false,"waveform":[]
+            }),
+        )
+        .await?;
+        self.load(&id).await
+    }
+
+    pub async fn manage(&self, id: &str, body: &Value) -> Result<Value> {
+        let _guard = self.gate.lock().await;
+        let old = self.load_inner(id).await?;
+        if body["revision"] != old["revision"]
+            || body["generation"].as_u64().unwrap_or(0) != old["generation"].as_u64().unwrap_or(0)
+        {
+            bail!(Conflict("El proyecto cambió. Actualiza la biblioteca."));
+        }
+        let mut value = old.clone();
+        if let Some(name) = body["name"].as_str() {
+            if name.trim().is_empty() {
+                bail!("El nombre no puede estar vacío.")
+            }
+            value["name"] = json!(name.trim().chars().take(80).collect::<String>());
+        }
+        if let Some(state) = body["state"].as_str() {
+            if !["active", "archived", "trash"].contains(&state) {
+                bail!("Estado no válido.")
+            }
+            value["archived"] = json!(state == "archived");
+            value["deleted"] = json!(state == "trash");
+        }
+        value["revision"] = json!(old["revision"]
+            .as_u64()
+            .unwrap()
+            .checked_add(1)
+            .context("Contador agotado.")?);
+        value["updatedAt"] = json!(now());
+        let path = self
+            .directory(old["projectId"].as_str().unwrap())?
+            .join("editor.json");
+        atomic(&path.with_extension("json.bak"), &old).await?;
+        atomic(&path, &value).await?;
+        Ok(value)
+    }
+
+    pub async fn duplicate(&self, id: &str) -> Result<Value> {
+        let mut document = self.load(id).await?;
+        let media_id = document["mediaId"].as_str().unwrap().to_owned();
+        let mut metadata = self.metadata(&media_id).await?;
+        let source = self.directory(&media_id)?;
+        let new_id = Uuid::new_v4().to_string();
+        let directory = self.directory(&new_id)?;
+        fs::create_dir(&directory).await?;
+        let result = async {
+            let mut files = HashSet::new();
+            for key in ["source", "preview"] {
+                if let Some(name) = metadata[key].as_str() {
+                    if Path::new(name).file_name().and_then(|s| s.to_str()) != Some(name) {
+                        bail!("Archivo de medios no válido.")
+                    }
+                    if files.insert(name.to_owned()) {
+                        fs::copy(source.join(name), directory.join(name)).await?;
+                    }
+                }
+            }
+            if metadata["hasSprite"] == true {
+                fs::copy(
+                    source.join(if media_id == "demo" {
+                        "demo-sprite.jpg"
+                    } else {
+                        "sprite.jpg"
+                    }),
+                    directory.join("sprite.jpg"),
+                )
+                .await?;
+            }
+            for key in ["original", "silenceCut"] {
+                metadata.as_object_mut().unwrap().remove(key);
+            }
+            metadata["id"] = json!(new_id);
+            atomic(&directory.join("project.json"), &metadata).await?;
+            document["projectId"] = json!(new_id);
+            document["mediaId"] = json!(new_id);
+            document["mediaRevisions"] = json!([new_id]);
+            document["revision"] = json!(0);
+            document["generation"] = json!(0);
+            document["createdAt"] = json!(now());
+            document["updatedAt"] = json!(now());
+            document["name"] = json!(format!(
+                "{} (copia)",
+                document["name"].as_str().unwrap_or("Proyecto")
+            ));
+            document["archived"] = json!(false);
+            document["deleted"] = json!(false);
+            document["writerId"] = Value::Null;
+            document["sequence"] = Value::Null;
+            atomic(&directory.join("editor.json"), &document).await?;
+            Ok::<_, anyhow::Error>(document)
+        }
+        .await;
+        if result.is_err() {
+            let _ = fs::remove_dir_all(directory).await;
+        }
+        result
+    }
+
     pub async fn session(&self, id: Option<&str>) -> Result<Value> {
         let _guard = self.gate.lock().await;
         let path = self.root.join("session.json");
@@ -398,6 +514,69 @@ mod tests {
     }
     fn draft(revision: u64, text: &str) -> Value {
         json!({"revision":revision,"name":text,"captions":[{"id":"cue-a","start":1.,"end":4.,"text":text}],"style":{"font":"georgia","mode":"word","x":34,"y":61},"language":"en","current":2.5,"selected":"cue-a"})
+    }
+
+    #[tokio::test]
+    async fn library_lifecycle_is_recoverable_and_copies_media_independently() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join("projects")).await.unwrap();
+        let store = Store::new(temp.path().into());
+        let empty = store.create_empty("Vacío").await.unwrap();
+        let id = empty["projectId"].as_str().unwrap();
+        assert!(store.metadata(id).await.unwrap()["empty"] == true);
+        let archived = store
+            .manage(id, &json!({"revision":0,"state":"archived"}))
+            .await
+            .unwrap();
+        assert!(store
+            .save(id, &archived)
+            .await
+            .unwrap_err()
+            .is::<Conflict>());
+        assert!(store
+            .manage(id, &json!({"revision":0,"state":"active"}))
+            .await
+            .unwrap_err()
+            .is::<Conflict>());
+        let restored = store
+            .manage(id, &json!({"revision":1,"state":"active"}))
+            .await
+            .unwrap();
+        assert_eq!(restored["archived"], false);
+        let media_id = Uuid::new_v4().to_string();
+        fixture(temp.path(), &media_id, None).await;
+        let source = temp
+            .path()
+            .join("projects")
+            .join(&media_id)
+            .join("source.mp4");
+        fs::write(&source, b"original media").await.unwrap();
+        let saved = store
+            .save(&media_id, &draft(0, "Subtítulos"))
+            .await
+            .unwrap();
+        let copy = store.duplicate(&media_id).await.unwrap();
+        let copy_id = copy["mediaId"].as_str().unwrap();
+        assert_ne!(copy_id, media_id);
+        assert_eq!(copy["captions"], saved["captions"]);
+        fs::write(&source, b"changed original").await.unwrap();
+        assert_eq!(
+            fs::read(
+                temp.path()
+                    .join("projects")
+                    .join(copy_id)
+                    .join("source.mp4")
+            )
+            .await
+            .unwrap(),
+            b"original media"
+        );
+        store
+            .manage(&media_id, &json!({"revision":1,"state":"trash"}))
+            .await
+            .unwrap();
+        assert!(fs::try_exists(source).await.unwrap());
+        assert_eq!(store.load(copy_id).await.unwrap()["deleted"], false);
     }
 
     #[tokio::test]

@@ -282,3 +282,13 @@ kbd{display:inline-block;background:#30263e;border:1px solid #554367;border-radi
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation-duration:0s!important}}
 
 @supports (field-sizing:content){.caption-text{field-sizing:content;height:auto}}
+
+.projects-dialog { width: min(960px, 94vw); max-height: 86vh; overflow: auto; }
+.library-toolbar, .library-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.library-toolbar { margin: 20px 0 12px; }
+.library-toolbar select { padding: 8px; border-radius: 8px; }
+.library-project { border-top: 1px solid #34343f; padding: 18px 0; }
+.library-project h3 { margin: 0 0 6px; overflow-wrap: anywhere; }
+.library-project p { color: #a8a8b8; font-size: 12px; margin: 0 0 12px; }
+.library-actions .button { padding: 7px 10px; font-size: 12px; }
+.library-thumbnail { float: left; width: 110px; height: 62px; background-size: 1200% 100%; background-position: left center; background-color: #191920; border-radius: 8px; margin: 0 14px 10px 0; }

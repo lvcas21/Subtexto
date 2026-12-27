@@ -1,6 +1,7 @@
 import { DEFAULT_STYLE, FONTS, normalizeStyle, captionWords, hasWordTimings, retimeCaption } from './caption-model.js';
 import { nextKeptTime } from './silence-model.js';
 import { ProjectSaver } from './project-save.js';
+import { setupLibrary } from './project-library.js';
 
 const icons = {
   folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -56,6 +57,7 @@ const state = {
   current: 0, showCaptions: true, language: 'es', zoom: 1, importing: false, generating: null, exporting: null, silencing: null,
 };
 const silence = { analysisId: null, plan: null, projectId: null };
+const transcriptionTasks = new Map();
 let silenceAnimation;
 let toastTimer;
 let animation;
@@ -145,11 +147,12 @@ window.addEventListener('beforeunload', event => {
 });
 
 function renderButtons() {
-  const working = !state.project || state.importing;
+  const working = !state.project || state.project.empty || state.importing;
   const processing = Boolean(state.generating || state.exporting || state.silencing);
   $('generate').disabled = working || processing || !state.project.hasAudio;
   $('generate').title = state.project && !state.project.hasAudio ? 'El video no tiene audio' : '';
   $('import-button').disabled = state.importing || processing;
+  $('projects-button').disabled = state.importing || Boolean(state.silencing || state.exporting);
   $('export-button').disabled = working || processing || !state.captions.some((caption) => caption.text.trim());
   $('silence-button').disabled = working || processing || !state.project.hasAudio;
   $('silence-button').title = state.project && !state.project.hasAudio ? 'El video no tiene una pista de audio' : 'Detectar y eliminar pausas';
@@ -203,6 +206,7 @@ async function loadProject(project, stored = null, {saveChanges = true} = {}) {
   if (state.project && !video.paused) { video.pause(); save(); }
   await saver.flush();
   const document = await json('/api/projects/' + encodeURIComponent(project.id) + '/editor');
+  if (document.archived || document.deleted) throw new Error('Restaura este proyecto desde la biblioteca para abrirlo.');
   if (epoch !== loadEpoch) return;
   await post('/api/session', {id:project.id});
   if (epoch !== loadEpoch) return;
@@ -213,6 +217,8 @@ async function loadProject(project, stored = null, {saveChanges = true} = {}) {
   resetSilenceAnalysis();
   state.project = project;
   state.project.projectId = document.projectId;
+  state.generating = transcriptionTasks.get(document.projectId) ?? null;
+  $('task-progress').hidden = !state.generating;
   state.name = stored?.name || (project.id === 'demo' ? 'Proyecto de ejemplo' : project.name.replace(/\.[^.]+$/, ''));
   state.captions = (stored?.captions || project.captions || []).map(({ id, start, end, text, words }) => ({ id: id || newId(), start, end, text, ...(words ? { words } : {}) }));
   state.style = normalizeStyle(stored?.style);
@@ -233,13 +239,16 @@ async function loadProject(project, stored = null, {saveChanges = true} = {}) {
   rangeFill($('zoom'));
   $('source-label').querySelector('span').textContent = project.id === 'demo' ? 'Clip de ejemplo' : project.name;
   $('film-name').textContent = project.name;
-  $('cut-summary').hidden = !project.original;
+  $('cut-summary').hidden = !project.original || project.original.empty;
   $('cut-summary').querySelector('span').textContent = project.silenceCut ? 'Sin silencios · ' + timecode(project.silenceCut.removedDuration) + ' recortados' : '';
   projectTitle();
   video.poster = project.id === 'demo' ? '/assets/demo-poster.webp' : '';
   const initialTime = state.current;
-  video.src = apiProject('video');
-  video.addEventListener('loadedmetadata', () => seek(initialTime), { once: true });
+  if (project.empty) { video.removeAttribute('src'); video.load(); }
+  else {
+    video.src = apiProject('video');
+    video.addEventListener('loadedmetadata', () => seek(initialTime), { once: true });
+  }
   timelineScroll.scrollLeft = 0;
   renderEditor();
   renderTimeline();
@@ -251,6 +260,14 @@ async function loadProject(project, stored = null, {saveChanges = true} = {}) {
     $('save-status').innerHTML = '<span></span> Cambios guardados';
   }
   $('save-status').dataset.projectId = project.id;
+  const resultKey = 'subtexto-transcription-result:' + document.projectId;
+  try {
+    const pending = JSON.parse(localStorage.getItem(resultKey) || 'null');
+    if (pending?.projectId === project.id && window.confirm('Hay una transcripción terminada de este proyecto. ¿Aplicarla a los subtítulos actuales?')) {
+      record(); state.captions = pending.captions; state.selected = state.captions[0]?.id ?? null;
+      renderEditor(); save(); localStorage.removeItem(resultKey);
+    }
+  } catch (error) { notify('No se pudo recuperar la transcripción pendiente. ' + error.message,true); }
 }
 
 function displayRatio(width, height) {
@@ -861,10 +878,12 @@ $('add-caption').addEventListener('click', () => {
   save();
 });
 
-function upload(file, progress) {
+function upload(file, progress, target) {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open('POST', '/api/projects?name=' + encodeURIComponent(file.name));
+    const query = new URLSearchParams({name:file.name});
+    if (target) { query.set('projectId',target.projectId); query.set('revision',target.revision); query.set('mode',target.mode); }
+    request.open('POST', '/api/projects?' + query);
     request.setRequestHeader('Content-Type', 'application/octet-stream');
     request.responseType = 'json';
     request.upload.addEventListener('progress', (event) => {
@@ -880,8 +899,9 @@ function upload(file, progress) {
   });
 }
 
+let importTarget = null;
 async function importVideo(file) {
-  if (!file || state.importing || state.generating || state.exporting || state.silencing) return;
+  if (!file || state.importing || state.exporting || state.silencing) return;
   if (!file.size || file.size > 2_000_000_000) {
     notify('Selecciona un video de hasta 2 GB.', true);
     return;
@@ -895,9 +915,12 @@ async function importVideo(file) {
   importText.textContent = 'Importando…';
   try {
     await saver.flush();
+    const target = importTarget;
+    importTarget = null;
+    if (target) target.revision = (await json('/api/projects/' + target.projectId + '/editor')).revision;
     const project = await upload(file, (value) => {
       importText.textContent = value < 100 ? 'Importando ' + value + '%' : 'Preparando…';
-    });
+    }, target);
     await loadProject(project);
     setTab(false);
     notify(project.hasAudio ? 'Video importado. Ya puedes generar subtítulos.' : 'Video importado. Puedes agregar subtítulos manualmente.');
@@ -912,7 +935,10 @@ async function importVideo(file) {
   }
 }
 
-$('import-button').addEventListener('click', () => $('video-input').click());
+$('import-button').addEventListener('click', () => {
+  importTarget = state.project?.empty ? {projectId:state.project.projectId, mode:'replace'} : null;
+  $('video-input').click();
+});
 $('video-input').addEventListener('change', (event) => {
   const file = event.target.files[0];
   event.target.value = '';
@@ -966,6 +992,11 @@ async function waitForJob(id, onProgress) {
 async function generate() {
   if (!state.project || state.generating || state.silencing) return;
   const projectId = state.project.id;
+  const logicalId = state.project.projectId;
+  const language = state.language;
+  const originalCaptions = JSON.stringify(state.captions);
+  const originalGeneration = saver.generations?.get(logicalId);
+  transcriptionTasks.set(logicalId, true);
   state.generating = true;
   renderButtons();
   $('task-progress').hidden = false;
@@ -973,15 +1004,33 @@ async function generate() {
   $('task-label').textContent = 'Preparando reconocimiento…';
   updateProgress($('task-bar'), null);
   try {
-    const { id } = await post(apiProject('transcribe'), { language: state.language });
-    state.generating = id;
-    $('cancel-task').disabled = false;
+    await saver.flush();
+    const { id } = await post('/api/projects/' + projectId + '/transcribe', { language });
+    transcriptionTasks.set(logicalId, id);
+    if (state.project?.id === projectId) { state.generating = id; $('cancel-task').disabled = false; }
     const job = await waitForJob(id, (update) => {
       if (state.project?.id !== projectId) return;
       $('task-label').textContent = update.label;
       updateProgress($('task-bar'), update.progress);
     });
-    if (state.project?.id !== projectId) return;
+    if (state.project?.id !== projectId) {
+      if (job?.result.length) {
+        const document = await json('/api/projects/' + projectId + '/editor');
+        const captions = job.result.map(caption => ({...caption,id:newId()}));
+        if (document.mediaId === projectId && JSON.stringify(document.captions) === originalCaptions
+            && !document.deleted && !document.archived
+            && (originalGeneration === undefined || (document.generation ?? 0) === originalGeneration)) {
+          const saved = await json('/api/projects/' + projectId + '/editor', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...document,captions,selected:captions[0]?.id ?? null})});
+          saver.register(saved);
+          cacheDraft({...saved,id:projectId,storageVersion:2,dirty:false});
+          notify('Subtítulos guardados en «' + document.name + '».');
+        } else {
+          localStorage.setItem('subtexto-transcription-result:' + logicalId,JSON.stringify({projectId,captions}));
+          notify('La transcripción terminó. Su resultado está disponible al abrir el proyecto.');
+        }
+      }
+      return;
+    }
     if (!job) {
       notify('Se canceló el reconocimiento.');
     } else if (!job.result.length) {
@@ -998,8 +1047,11 @@ async function generate() {
   } catch (error) {
     notify(error.message, true);
   } finally {
-    state.generating = null;
-    $('task-progress').hidden = true;
+    transcriptionTasks.delete(logicalId);
+    if (state.project?.projectId === logicalId) {
+      state.generating = null;
+      $('task-progress').hidden = true;
+    }
     renderButtons();
   }
 }
@@ -1302,6 +1354,17 @@ document.addEventListener('keydown', (event) => {
     if (event.shiftKey) restoreHistory(history.future, history.past);
     else restoreHistory(history.past, history.future);
   }
+});
+
+setupLibrary({
+  element:$('projects-dialog'), request:json, flush:async () => { video.pause(); save(); await saver.flush(); },
+  open:async document => loadProject(await json('/api/projects/' + document.mediaId),document,{saveChanges:false}),
+  importNew:() => { importTarget = null; $('video-input').click(); },
+  importInto:(row,mode) => { importTarget = {projectId:row.projectId,mode}; $('video-input').click(); },
+  current:() => state.project?.projectId,
+  busy:id => transcriptionTasks.has(id) || (id === state.project?.projectId && Boolean(state.exporting || state.silencing)),
+  notify,
+  fallback:async () => { await loadProject(await json('/api/projects/demo')); },
 });
 
 async function start() {

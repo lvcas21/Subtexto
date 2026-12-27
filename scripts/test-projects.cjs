@@ -32,7 +32,7 @@ async function saved(page){await page.waitForFunction(()=>{const data=JSON.parse
 async function main(){
   await startServer();
   const file=path.join(output,'fixture.mp4');
-  execFileSync(mediaBinary('ffmpeg'),['-v','error','-nostdin','-y','-f','lavfi','-i','color=c=black:s=640x360:r=30:d=3','-an','-c:v','libx264','-pix_fmt','yuv420p',file],{windowsHide:true});
+  execFileSync(mediaBinary('ffmpeg'),['-v','error','-nostdin','-y','-f','lavfi','-i','color=c=black:s=640x360:r=30:d=3','-f','lavfi','-i','anullsrc=r=16000:cl=mono','-shortest','-c:a','aac','-c:v','libx264','-pix_fmt','yuv420p',file],{windowsHide:true});
   const a=await json('/api/projects?name=A.mp4',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:fs.readFileSync(file)});
   browser=await chromium.launch(browserOptions);
   let page=await browser.newPage();
@@ -81,6 +81,59 @@ async function main(){
   const conflict=await fetch(origin+'/api/projects/'+a.id+'/editor',{...post({...document,revision:document.revision-1,name:'Stale'}),method:'PUT'});
   assert.equal(conflict.status,409);assert.equal((await json('/api/projects/'+a.id+'/editor')).name,'A recuperado');
   console.log('PASS: reapertura desde disco, catálogo reconstruible y rechazo de guardados atrasados');
+  const library=page.locator('#projects-dialog');
+  async function showLibrary(){await page.locator('#projects-button').click();await library.waitFor({state:'visible'});await page.waitForFunction(()=>!document.querySelector('#project-library button:disabled'));}
+  const card=id=>page.locator('.library-project[data-project-id="'+id+'"]');
+  page.once('dialog',dialog=>dialog.accept('Proyecto vacío'));
+  await showLibrary();await page.locator('#new-project').click();
+  await page.waitForFunction(()=>document.getElementById('project-name').value==='Proyecto vacío');
+  const empty=await page.evaluate(()=>JSON.parse(localStorage.getItem('subtexto-project-v1')).id);
+  assert.equal((await json('/api/projects/'+empty)).empty,true);
+  assert(await page.locator('#add-caption').isDisabled());
+  await page.locator('#import-button').click();await page.locator('#video-input').setInputFiles(file);
+  await page.waitForFunction(empty=>document.getElementById('save-status').dataset.projectId!==empty,empty);await saved(page);
+  const attached=await json('/api/projects/'+empty+'/editor');assert.notEqual(attached.mediaId,empty);
+  assert.equal((await json('/api/library')).filter(row=>row.projectId===empty).length,1);
+  await showLibrary();await card(empty).getByRole('button',{name:'Duplicar',exact:true}).click();
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll('.library-project h3')).some(el=>el.textContent.includes('(copia)')));
+  const copy=(await json('/api/library')).find(row=>row.name==='Proyecto vacío (copia)');assert(copy);
+  assert(fs.existsSync(path.join(output,'projects',copy.mediaId,'source.media')));
+  assert.notEqual(copy.projectId,empty);
+  await card(copy.projectId).getByRole('button',{name:'Abrir',exact:true}).click();await ready(page,copy.mediaId);
+  await showLibrary();await card(copy.projectId).getByRole('button',{name:'Archivar',exact:true}).click();
+  await page.waitForFunction(()=>document.getElementById('save-status').dataset.projectId==='demo');
+  await page.locator('#library-filter').selectOption('archived');
+  await card(copy.projectId).getByRole('button',{name:'Restaurar',exact:true}).click();
+  await page.locator('#library-filter').selectOption('active');
+  page.once('dialog',dialog=>dialog.accept());await card(copy.projectId).getByRole('button',{name:'A la papelera',exact:true}).click();
+  await page.waitForFunction(()=>!Array.from(document.querySelectorAll('.library-project h3')).some(el=>el.textContent.includes('(copia)')));
+  await page.locator('#library-filter').selectOption('trash');
+  assert(fs.existsSync(path.join(output,'projects',copy.mediaId,'source.media')));
+  await card(copy.projectId).getByRole('button',{name:'Restaurar',exact:true}).click();
+  await page.locator('#library-filter').selectOption('active');
+  await card(a.id).getByRole('button',{name:'Abrir',exact:true}).click();await ready(page,a.id);
+  assert.equal(await page.locator('#project-name').inputValue(),'A recuperado');
+  console.log('PASS: biblioteca, proyecto vacío, adjuntar video, copia independiente, archivo y papelera recuperables');
+  // Relinking recreates managed media without losing the current text or style.
+  fs.renameSync(path.join(output,'projects',a.id,'source.media'),path.join(output,'projects',a.id,'source.saved'));
+  await showLibrary();await card(a.id).getByRole('button',{name:'Revincular video',exact:true}).click();
+  await page.locator('#video-input').setInputFiles(file);
+  await page.waitForFunction(id=>document.getElementById('save-status').dataset.projectId!==id,a.id);await saved(page);
+  const relinked=await json('/api/projects/'+a.id+'/editor');assert.notEqual(relinked.mediaId,a.id);
+  assert.equal(relinked.captions[0].text,'Hola mundo');assert.equal(relinked.style.font,'georgia');
+  console.log('PASS: revincular conserva el proyecto, subtítulos y estilo');
+  let completed=false;
+  await page.route('**/api/projects/'+relinked.mediaId+'/transcribe',route=>route.fulfill({json:{id:'controlled'}}));
+  await page.route('**/api/jobs/controlled',route=>route.fulfill({json:{state:completed?'done':'running',label:'Reconociendo proyecto A',projectId:relinked.mediaId,progress:50,result:completed?[{start:0.2,end:2,text:'Resultado de A'}]:null}}));
+  await page.locator('#generate').click();await page.locator('#confirm-generate').click();
+  await page.waitForFunction(()=>!document.getElementById('cancel-task').disabled);
+  await showLibrary();await card(b).getByRole('button',{name:'Abrir',exact:true}).click();await ready(page,b);
+  assert(await page.locator('#task-progress').isHidden());
+  completed=true;
+  await page.waitForFunction(async id=>{const doc=await fetch('/api/projects/'+id+'/editor').then(r=>r.json());return doc.captions[0]?.text==='Resultado de A';},a.id);
+  assert.equal(await page.getByLabel('Texto del subtítulo 1',{exact:true}).inputValue(),'Solo B');
+  assert.equal((await json('/api/projects/'+b+'/editor')).captions[0].text,'Solo B');
+  console.log('PASS: una transcripción tardía se guarda en A mientras B permanece abierto e intacto');
   console.log('Resultados: '+output);
 }
 main().catch(async error=>{await captureFailure(browser,output,error);console.error(error.stack);process.exitCode=1;}).finally(async()=>{if(browser)await browser.close();await stopServer();});
