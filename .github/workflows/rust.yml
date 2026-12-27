@@ -1,19 +1,60 @@
 name: Rust
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
-  windows:
-    runs-on: windows-latest
+  format:
+    name: Rust format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Rust formatter
+        run: |
+          rustup update stable --no-self-update --profile minimal
+          rustup default stable
+          rustup component add rustfmt
       - name: Check formatting
         run: cargo fmt --all -- --check
+  editor:
+    name: Editor tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test subtitle timing and silence preview
+        run: node --test tests/*.test.mjs
+  windows:
+    name: Windows quality
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Rust and Clippy
+        run: |
+          rustup update stable --no-self-update --profile minimal
+          rustup default stable
+          rustup component add clippy
+      - name: Check Rust warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test core
         run: cargo test -p subtexto-core --locked
-      - name: Test caption timing in the editor
-        run: node --test tests/*.test.mjs
-      - name: Check desktop
-        run: cargo check -p subtexto-desktop --locked
+      - name: Build Windows desktop
+        run: cargo build -p subtexto-desktop --locked

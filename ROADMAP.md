@@ -2,6 +2,9 @@
 
 Estado: **plan propuesto, pendiente de aprobación para implementar**.
 
+Excepción autorizada: **D1**, configuración de ramas, PRs, CI y CodeRabbit. Las
+funciones de la aplicación mantienen su aprobación pendiente.
+
 Fecha: 27 de diciembre de 2026, America/Santiago.
 
 Base de referencia: versión **1.4.0**, commit `e67efe5`. En esta etapa se guardan el plan y las tareas; no se modifican funciones, no se elimina código y no se publica otra versión de la aplicación.
@@ -28,7 +31,7 @@ Base de referencia: versión **1.4.0**, commit `e67efe5`. En esta etapa se guard
 
 | Orden | Entrega | Tareas | Condición de salida |
 | --- | --- | --- | --- |
-| 0 | Acordar el plan y el canal de actualización | U0 y revisión de este documento | Alcance aprobado y decisión de distribución registrada. |
+| 0 | Preparar el flujo de PRs y acordar el canal de actualización | D1, U0 y revisión de este documento | Flujo verificado, alcance aprobado y decisión de distribución registrada. |
 | 1 | Base Rust/Tauri limpia | C1 | Sin dependencias activas de Node/Electron antiguos; aplicación y empaquetado funcionando. |
 | 2 | Proyectos persistentes | P1, P2 | Crear y alternar proyectos sin perder cambios, incluso después de reiniciar. |
 | 3 | Edición de tiempos y diseño de subtítulos | T1, F1, F2 | Bordes editables y catálogo tipográfico validado en MP4. T1 y las fuentes pueden desarrollarse por separado después de sus dependencias. |
@@ -36,6 +39,18 @@ Base de referencia: versión **1.4.0**, commit `e67efe5`. En esta etapa se guard
 | 5 | Integración y entrega | Q1 | Instalador probado y aprobado para publicar. |
 
 Las entregas son una propuesta de secuencia, no fechas ni números de versión comprometidos. La persistencia de proyectos precede a la instalación de actualizaciones para poder guardar y recuperar el trabajo de forma fiable.
+
+## D1 — Ramas por issue, PRs y revisión gratuita
+
+Dependencias: ninguna. Configuración autorizada por el propietario. [Issue #12](https://github.com/lvcas21/Subtexto/issues/12).
+
+- Una rama al comenzar cada issue; PR hacia `main` y enlace `Closes #numero`.
+- CI obligatorio con formato, Clippy, tests del núcleo, tests del editor y compilación Windows/Tauri.
+- CodeRabbit configurado en español para PRs listas; revisiones gratuitas mientras se cumplan las condiciones de repositorios públicos del proveedor.
+- PR y conversaciones resueltas antes de integrar a `main`; squash y eliminación de ramas integradas. Sin auto-merge ni autoaprobación de IA.
+- Guía [CONTRIBUTING.md](CONTRIBUTING.md) y plantilla de PR. No exigir una aprobación humana ajena mientras haya un único mantenedor.
+
+**Aceptación:** primera PR con checks aprobados, reglas de `main` verificadas y revisión real de CodeRabbit. La autorización interactiva de la GitHub App corresponde al propietario; el YAML no instala el servicio. La configuración permanece en revisión hasta completar esos pasos.
 
 ## C1 — Retirar el código antiguo y ordenar los recursos
 
@@ -182,7 +197,7 @@ Límite recomendado: una tarea de implementación en curso por responsable. Para
 
 | Por definir / bloqueado | Backlog | En curso | En revisión | Hecho |
 | --- | --- | --- | --- | --- |
-| U0: canal de actualización para clientes | C1, P1, P2, T1, F1, F2, U1, U2, Q1 | — | Plan pendiente de aprobación | — |
+| U0: canal de actualización para clientes | C1, P1, P2, T1, F1, F2, U1, U2, Q1 | — | Plan pendiente de aprobación; D1: flujo de PRs | — |
 
 ### Estado de GitHub Projects
 
@@ -190,8 +205,8 @@ Acceso verificado y tablero creado: [**Subtexto — Roadmap: Kanban**](https://g
 
 - Project **privado**, vinculado a `lvcas21/Subtexto`.
 - Vista Board con columnas según el campo Status: Por definir / bloqueado, Backlog, En curso, En revisión y Hecho.
-- Once tarjetas: el issue principal y sus diez subtareas. Plan en revisión, U0 bloqueado y las otras nueve tareas en Backlog.
-- Ninguna implementación en curso ni marcada como hecha. No se guardan tokens en el repositorio.
+- Doce tarjetas: el issue principal y sus once subtareas, incluida D1. Plan y D1 en revisión, U0 bloqueado y las otras nueve tareas en Backlog.
+- Las funciones de la aplicación no se han comenzado ni marcado como hechas. No se guardan tokens en el repositorio.
 
 ## Decisiones y fuentes de referencia
 
@@ -206,10 +221,11 @@ Acceso verificado y tablero creado: [**Subtexto — Roadmap: Kanban**](https://g
 
 ## Seguimiento en GitHub
 
-[Issue principal del roadmap](https://github.com/lvcas21/Subtexto/issues/1), con las diez tareas asociadas como subtareas:
+[Issue principal del roadmap](https://github.com/lvcas21/Subtexto/issues/1), con las once tareas asociadas como subtareas:
 
 | Tarea | Issue | Estado inicial |
 | --- | --- | --- |
+| D1 — Flujo de PRs y revisión gratuita | [#12](https://github.com/lvcas21/Subtexto/issues/12) | En revisión |
 | C1 — Limpieza y recursos | [#2](https://github.com/lvcas21/Subtexto/issues/2) | Backlog |
 | P1 — Persistencia y migración | [#3](https://github.com/lvcas21/Subtexto/issues/3) | Backlog |
 | P2 — Biblioteca de proyectos | [#4](https://github.com/lvcas21/Subtexto/issues/4) | Backlog |
