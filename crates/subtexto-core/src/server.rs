@@ -1019,6 +1019,7 @@ async fn static_file(request: Request) -> ApiResult<Response> {
         "webp" => "image/webp",
         "svg" => "image/svg+xml",
         "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
         "mp4" => "video/mp4",
         _ => "text/plain; charset=utf-8",
     };

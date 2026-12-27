@@ -17,7 +17,8 @@
       "../TERCEROS.txt": "TERCEROS.txt",
       "../THIRD_PARTY_LICENSES.txt": "THIRD_PARTY_LICENSES.txt",
       "../ui/assets/OFL-Inter.txt": "licenses/OFL-Inter.txt",
-      "../ui/assets/OFL-Manrope.txt": "licenses/OFL-Manrope.txt"
+      "../ui/assets/OFL-Manrope.txt": "licenses/OFL-Manrope.txt",
+      "../ui/assets/fonts/": "licenses/subtitle-fonts/"
     }
   }
 }

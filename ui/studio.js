@@ -50,6 +50,10 @@ const captionList = $('caption-list');
 const timeline = $('timeline-inner');
 const timelineScroll = $('timeline-scroll');
 const defaultStyle = DEFAULT_STYLE;
+for (const [id,font] of Object.entries(FONTS).reverse()) {
+  if (!font.file) continue;
+  const option = new Option(font.family,id); $('caption-font').prepend(option);
+}
 const stateKey = 'subtexto-project-v1';
 const history = { past: [], future: [] };
 const state = {

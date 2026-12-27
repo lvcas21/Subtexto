@@ -56,14 +56,7 @@ pub fn normalize_style(value: &Value) -> Style {
             0.,
             100.,
         ),
-        font: match value["font"].as_str() {
-            Some("verdana") => "Verdana",
-            Some("georgia") => "Georgia",
-            Some("trebuchet") => "Trebuchet MS",
-            Some("courier") => "Courier New",
-            Some("impact") => "Impact",
-            _ => "Arial",
-        },
+        font: crate::fonts::family(value["font"].as_str().unwrap_or("arial")),
         mode: match value["mode"].as_str() {
             Some("word") => "word",
             Some("karaoke") => "karaoke",
@@ -290,7 +283,11 @@ pub fn to_ass(captions: &[Caption], style: &Style, width: f64, height: f64) -> S
         ("2.25", 1)
     };
     let margin = (width as f64 * 0.055).round() as u32;
-    let bold = if style.font == "Impact" { 0 } else { -1 };
+    let bold = if crate::fonts::weight(style.font) >= 600 {
+        -1
+    } else {
+        0
+    };
     let mut result = format!("[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\nPlayResX: {width}\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Caption,{},{:.2},&H00FFFFFF,&H00FFFFFF,&H20141017,&H30141017,{bold},0,0,0,100,100,0,0,{border},{outline},0,5,{margin},{margin},0,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n", style.font, 720. * style.size / 100.);
     let position = format!(
         "{{\\an5\\pos({:.2},{:.2})}}",

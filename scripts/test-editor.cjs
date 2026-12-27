@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
+const {createHash} = require('node:crypto');
+const fontCatalog = require('../ui/assets/fonts/catalog.json');
 const root = path.resolve(__dirname, '..');
 const { chromium } = require('playwright');
 const { serverBinary, browserOptions, mediaBinary, captureFailure } = require('./test-runtime.cjs');
@@ -20,8 +22,8 @@ const ready = new Promise((resolve,reject)=>{
 const sample = [{ id:'test-phrase', start:0, end:3, text:'Hola mundo', words:[{start:0.2,end:0.8,text:'Hola'},{start:1.2,end:2,text:'mundo'}] }];
 const errors=[];
 async function json(url,init) { const response=await fetch(origin+url,init);const value=await response.json();assert(response.ok,JSON.stringify(value));return value; }
-async function exportVideo(project,mode,captions=sample) {
-  const task=await json('/api/projects/'+project.id+'/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({captions,style:{mode,font:'georgia',x:25,y:35,highlight:'#ffff00'},name:mode})});
+async function exportVideo(project,mode,captions=sample,font='georgia') {
+  const task=await json('/api/projects/'+project.id+'/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({captions,style:{mode,font,x:25,y:35,highlight:'#ffff00'},name:mode})});
   const deadline=Date.now()+30000;
   while(Date.now()<deadline){
     const job=await json('/api/jobs/'+task.id);
@@ -56,7 +58,7 @@ async function main(){
   await page.locator('#style-tab').click();
   assert.equal(await page.locator('.caption-word.active').innerText(),'Hola');
   assert.equal(await page.locator('#caption-font').inputValue(),'georgia');
-  assert.equal(await page.locator('#caption-font option').count(),6);
+  assert.equal(await page.locator('#caption-font option').count(),14);
   assert(await page.locator('#word-timing-hint').isHidden());
   const stored=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('subtexto-project-v1')));
   const before=(await stored()).style;
@@ -150,6 +152,25 @@ async function main(){
   const trimmedKaraoke=await exportVideo(project,'karaoke',trimmedSample);
   assert.equal(frame(trimmedKaraoke,0.4).count,0);assert(frame(trimmedKaraoke,1.4).yellow>30);assert.equal(frame(trimmedKaraoke,1.8).count,0);
   console.log('PASS: MP4 recortado respeta la ventana y conserva la sincronía de palabra y resaltado');
+  const shapes=new Set();
+  await page.locator('#style-tab').click();
+  for(const font of fontCatalog){
+    await page.locator('#caption-font').selectOption(font.id);
+    const loaded=await page.evaluate(async font=>{
+      const faces=await document.fonts.load(font.weight+' 24px "'+font.family+'"','¡Subtítulos en español!');
+      return faces.length>0&&faces.every(face=>face.status==='loaded');
+    },font);
+    assert(loaded,'Web font did not load: '+font.family);
+    const rendered=await exportVideo(project,'phrase',sample,font.id);
+    assert(frame(rendered,0.4).count>100,font.family);
+    const pixels=execFileSync(ffmpeg,['-v','error','-ss','0.4','-i',rendered,'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','pipe:1'],{windowsHide:true,maxBuffer:1024*1024});
+    shapes.add(createHash('sha256').update(pixels).digest('hex'));
+    const folder=fs.readdirSync(path.join(output,'jobs')).map(id=>path.join(output,'jobs',id)).find(dir=>fs.existsSync(path.join(dir,'fonts',font.file)));
+    assert(folder,'Export did not receive its font: '+font.family);
+    assert.equal(createHash('sha256').update(fs.readFileSync(path.join(folder,'fonts',font.file))).digest('hex'),font.sha256);
+  }
+  assert.equal(shapes.size,fontCatalog.length,'Font exports fell back to the same face');
+  console.log('PASS: ocho fuentes locales cargan en navegador y producen MP4 distintos usando sus mismos archivos');
   const portrait=path.join(output,'portrait.mp4');
   execFileSync(ffmpeg,['-v','error','-nostdin','-y','-f','lavfi','-i','color=c=black:s=360x640:r=30:d=3','-an','-c:v','libx264','-pix_fmt','yuv420p',portrait],{windowsHide:true});
   await page.locator('#video-input').setInputFiles(portrait);await page.waitForFunction(()=>document.getElementById('video-ratio').textContent==='9:16');
