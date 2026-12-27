@@ -2,6 +2,8 @@
 
 Editor de subtítulos con reconocimiento local de voz. La migración usa Rust para el servidor y Tauri para la ventana de escritorio, conservando el editor HTML/CSS/JavaScript. FFmpeg y Whisper.cpp siguen procesando video y audio.
 
+[Roadmap y planificación de las próximas funciones](ROADMAP.md).
+
 ## Subtítulos y estilo
 
 En **Estilo** puedes elegir **Frase a frase**, **Palabra a palabra** o **Frase con palabra resaltada**. El último modo mantiene visible la frase y colorea únicamente la palabra que se está diciendo; el color es editable.
