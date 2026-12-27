@@ -3,16 +3,21 @@ export class ProjectSaver {
   constructor({persist, cache, status, delay = 250}) {
     Object.assign(this, {persist, cache, status, delay});
     this.revisions = new Map();
+    this.generations = new Map();
     this.pending = new Map();
     this.running = null;
     this.timer = null;
     this.writerId = crypto.randomUUID();
     this.sequence = 0;
   }
-  register(document) { this.revisions.set(document.projectId, document.revision); }
+  register(document) {
+    this.revisions.set(document.projectId, document.revision);
+    this.generations.set(document.projectId, document.generation ?? 0);
+  }
   enqueue(data) {
     const snapshot = structuredClone(data);
     snapshot.revision = this.revisions.get(data.projectId) ?? data.revision ?? 0;
+    snapshot.generation = this.generations.get(data.projectId) ?? 0;
     snapshot.writerId = this.writerId;
     snapshot.sequence = ++this.sequence;
     this.pending.set(data.projectId, snapshot);
@@ -32,6 +37,7 @@ export class ProjectSaver {
       const [key, data] = this.pending.entries().next().value;
       this.pending.delete(key);
       data.revision = this.revisions.get(key) ?? data.revision;
+      data.generation = this.generations.get(key) ?? data.generation;
       try {
         const document = await this.persist(data);
         this.revisions.set(key, document.revision);

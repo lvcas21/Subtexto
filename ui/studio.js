@@ -246,7 +246,7 @@ async function loadProject(project, stored = null, {saveChanges = true} = {}) {
   updateTime(initialTime);
   if (override && saveChanges) save();
   else {
-    cacheDraft({...editorSnapshot(), revision:document.revision, dirty:false});
+    cacheDraft({...editorSnapshot(), revision:document.revision, generation:document.generation ?? 0, dirty:false});
     $('save-status').classList.remove('busy');
     $('save-status').innerHTML = '<span></span> Cambios guardados';
   }
@@ -1333,6 +1333,9 @@ async function start() {
         method:'PUT', headers:{'Content-Type':'application/json'},
         body:JSON.stringify({...previous, mediaId:id, revision:document.revision, migration:true}),
       });
+    } else if (previous && previous.projectId === document.projectId && (previous.generation ?? 0) !== (document.generation ?? 0)) {
+      try { localStorage.setItem('subtexto-recovery-v2:' + Date.now(), JSON.stringify(previous)); } catch {}
+      notify('Se recuperó un respaldo del disco. La copia anterior del navegador se conserva por separado.', true);
     } else if (previous?.dirty && previous.projectId === document.projectId) {
       const ownEarlierWrite = previous.writerId && previous.writerId === document.writerId && previous.sequence > document.sequence;
       if (previous.revision === document.revision || ownEarlierWrite) {

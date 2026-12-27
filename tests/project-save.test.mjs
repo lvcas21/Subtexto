@@ -11,11 +11,12 @@ test('queued edits keep the latest snapshot and per-project revisions during del
     writes.push(structuredClone(data));if(writes.length===1)await gate;
     return {projectId:data.projectId,revision:data.revision+1};
   }});
-  saver.register({projectId:'A',revision:2});saver.register({projectId:'B',revision:0});
+  saver.register({projectId:'A',revision:2,generation:4});saver.register({projectId:'B',revision:0});
   saver.enqueue(draft('A','first'));const flushed=saver.flush();
   const newer=draft('A','latest');saver.enqueue(newer);newer.captions[0].text='mutated outside';
   saver.enqueue(draft('B','other'));release();await flushed;
   assert.deepEqual(writes.map(x=>[x.projectId,x.revision,x.captions[0].text]),[['A',2,'first'],['A',3,'latest'],['B',0,'other']]);
+  assert.deepEqual(writes.map(x=>x.generation),[4,4,0]);
   assert.equal(cache.filter(x=>x.projectId==='A').at(-1).captions[0].text,'latest');
   assert.equal(cache.at(-1).dirty,false);
   assert(states.some(([id,status])=>id==='A'&&status==='saved'));

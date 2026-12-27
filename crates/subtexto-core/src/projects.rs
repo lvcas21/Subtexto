@@ -139,8 +139,7 @@ impl Store {
                 if !valid_document(&value, id) {
                     bail!("Respaldo no válido.")
                 }
-                atomic(path, &value).await?;
-                return Ok(Some(value));
+                return Ok(Some(self.restore_document(path, value).await?));
             }
             Err(e) => return Err(e.into()),
         };
@@ -165,8 +164,17 @@ impl Store {
             path.with_extension(format!("corrupt-{}.json", Uuid::new_v4())),
         )
         .await?;
+        Ok(Some(self.restore_document(path, backup).await?))
+    }
+    async fn restore_document(&self, path: &Path, mut backup: Value) -> Result<Value> {
+        // A backup can have an older revision number. Invalidate every pre-recovery
+        // client generation so that the same revision cannot be reused accidentally.
+        let generation = backup["generation"].as_u64().unwrap_or(0);
+        backup["generation"] = json!(generation
+            .checked_add(1)
+            .context("Se agotó el contador de recuperación.")?);
         atomic(path, &backup).await?;
-        Ok(Some(backup))
+        Ok(backup)
     }
     async fn load_inner(&self, media_id: &str) -> Result<Value> {
         let id = self.identity(media_id).await?;
@@ -176,7 +184,7 @@ impl Store {
         }
         let meta = self.metadata(media_id).await?;
         let value = json!({
-            "schemaVersion":1, "projectId":id, "mediaId":media_id, "revision":0,
+            "schemaVersion":1, "projectId":id, "mediaId":media_id, "revision":0, "generation":0,
             "createdAt":now(), "updatedAt":now(), "name":meta["name"],
             "captions":meta.get("captions").cloned().unwrap_or(json!([])),
             "style":{}, "language":"es", "current":0, "selected":null,
@@ -215,11 +223,15 @@ impl Store {
             } else {
                 atomic(&backup, &draft).await?;
             }
-            if old["revision"].as_u64().unwrap_or(0) > 0 {
+            if old["revision"].as_u64().unwrap_or(0) > 0
+                || old["generation"].as_u64().unwrap_or(0) > 0
+            {
                 return Ok(old);
             }
         }
-        if body["revision"].as_u64() != old["revision"].as_u64() {
+        if body["revision"].as_u64() != old["revision"].as_u64()
+            || body["generation"].as_u64().unwrap_or(0) != old["generation"].as_u64().unwrap_or(0)
+        {
             bail!(Conflict("El proyecto cambió desde el último guardado. Reabre el proyecto antes de sobrescribirlo."));
         }
         let target = body["mediaId"].as_str().unwrap_or(media_id);
@@ -480,9 +492,19 @@ mod tests {
         store.save(&id, &draft(1, "Second")).await.unwrap();
         let path = temp.path().join("projects").join(&id).join("editor.json");
         fs::write(&path, b"{interrupted").await.unwrap();
-        assert_eq!(store.load(&id).await.unwrap(), first);
+        let recovered = store.load(&id).await.unwrap();
+        assert_eq!(recovered["captions"], first["captions"]);
+        assert_eq!(recovered["generation"], 1);
+        assert!(store
+            .save(&id, &draft(1, "Old browser after recovery"))
+            .await
+            .unwrap_err()
+            .is::<Conflict>());
         fs::remove_file(&path).await.unwrap();
-        assert_eq!(store.load(&id).await.unwrap(), first);
+        assert_eq!(
+            store.load(&id).await.unwrap()["captions"],
+            first["captions"]
+        );
         let future = json!({"schemaVersion":99,"projectId":id,"revision":100});
         fs::write(&path, serde_json::to_vec(&future).unwrap())
             .await

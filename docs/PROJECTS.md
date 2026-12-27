@@ -12,7 +12,9 @@ la relación original. La restauración selecciona de nuevo los medios anteriore
 
 ## Guardado y recuperación
 
-- Rust serializa los guardados y comprueba la revisión esperada. Un cliente atrasado
+- Rust serializa los guardados y comprueba la revisión y generación esperadas. La
+  generación cambia al recuperar un respaldo, invalidando los clientes anteriores.
+  Un cliente atrasado
   recibe HTTP 409 y no reemplaza los cambios recientes de otro cliente.
 - Cada escritura prepara un archivo temporal, sincroniza su contenido y sustituye
   el documento. El estado anterior se conserva en editor.json.bak.
