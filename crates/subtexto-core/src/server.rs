@@ -10,7 +10,7 @@ use axum::{
     http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
     Json, Router,
 };
 use futures_util::StreamExt;
@@ -26,7 +26,7 @@ use tokio::{
     fs,
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
     net::TcpListener,
-    sync::{RwLock, Semaphore},
+    sync::{Mutex, RwLock, Semaphore},
 };
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
 use uuid::Uuid;
@@ -91,6 +91,7 @@ enum Operation {
 
 pub struct Studio {
     documents: crate::projects::Store,
+    mutations: Mutex<()>,
     storage: PathBuf,
     runtime: Runtime,
     jobs: RwLock<HashMap<String, Arc<Job>>>,
@@ -145,6 +146,7 @@ impl Studio {
         }
         let studio = Arc::new(Self {
             documents: crate::projects::Store::new(storage.clone()),
+            mutations: Mutex::new(()),
             storage,
             runtime,
             jobs: RwLock::new(HashMap::new()),
@@ -173,6 +175,9 @@ impl Studio {
                 get(|| async { Json(json!({"ready":true,"local":true,"windowsDownload":false})) }),
             )
             .route("/api/projects", get(project_list).post(import_project))
+            .route("/api/library", get(library).post(create_project))
+            .route("/api/library/{id}", patch(manage_project))
+            .route("/api/library/{id}/duplicate", post(duplicate_project))
             .route("/api/session", get(get_session).post(set_session))
             .route(
                 "/api/projects/{id}/editor",
@@ -333,6 +338,110 @@ async fn project_list(State(studio): State<Arc<Studio>>) -> ApiResult<Json<Value
     Ok(Json(studio.documents.list().await.map_err(document_error)?))
 }
 
+async fn library(State(studio): State<Arc<Studio>>) -> ApiResult<Json<Value>> {
+    let documents = studio.documents.list().await.map_err(document_error)?;
+    let mut rows = Vec::new();
+    for document in documents.as_array().unwrap() {
+        let id = document["mediaId"].as_str().unwrap();
+        let (meta, directory) = studio.get_project(id).await?;
+        let available = match meta["source"].as_str() {
+            Some(name) => fs::try_exists(safe_child(&directory, &json!(name))?).await?,
+            None => false,
+        };
+        let mut row = document.clone();
+        row.as_object_mut().unwrap().remove("captions");
+        row["duration"] = meta["duration"].clone();
+        row["empty"] = json!(meta["empty"] == true);
+        row["available"] = json!(available);
+        row["hasSprite"] = meta["hasSprite"].clone();
+        let mut tasks = Vec::new();
+        for (job_id, job) in studio.jobs.read().await.iter() {
+            if document["mediaRevisions"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(job.project_id))
+            {
+                let view = job.control.view.read().await;
+                if view.state == "running" {
+                    tasks.push(json!({"id":job_id,"projectId":job.project_id,"label":view.label,"progress":view.progress}));
+                }
+            }
+        }
+        row["tasks"] = json!(tasks);
+        rows.push(row);
+    }
+    Ok(Json(json!(rows)))
+}
+
+async fn create_project(
+    State(studio): State<Arc<Studio>>,
+    request: Request,
+) -> ApiResult<Json<Value>> {
+    let body = document_body(request).await?;
+    Ok(Json(
+        studio
+            .documents
+            .create_empty(
+                body["name"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("Nuevo proyecto"),
+            )
+            .await
+            .map_err(document_error)?,
+    ))
+}
+
+async fn ensure_idle(studio: &Studio, id: &str) -> ApiResult<()> {
+    let document = studio.documents.load(id).await.map_err(document_error)?;
+    for job in studio.jobs.read().await.values() {
+        if document["mediaRevisions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(job.project_id))
+            && job.control.view.read().await.state == "running"
+        {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "Este proyecto tiene un proceso en curso. Espera a que termine.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn manage_project(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+    request: Request,
+) -> ApiResult<Json<Value>> {
+    let body = document_body(request).await?;
+    let _guard = studio.mutations.lock().await;
+    ensure_idle(&studio, &id).await?;
+    Ok(Json(
+        studio
+            .documents
+            .manage(&id, &body)
+            .await
+            .map_err(document_error)?,
+    ))
+}
+
+async fn duplicate_project(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+) -> ApiResult<Json<Value>> {
+    let _guard = studio.mutations.lock().await;
+    ensure_idle(&studio, &id).await?;
+    Ok(Json(
+        studio
+            .documents
+            .duplicate(&id)
+            .await
+            .map_err(document_error)?,
+    ))
+}
+
 async fn get_session(State(studio): State<Arc<Studio>>) -> ApiResult<Json<Value>> {
     Ok(Json(
         studio
@@ -418,6 +527,7 @@ async fn import_project(
     Query(query): Query<HashMap<String, String>>,
     request: Request,
 ) -> ApiResult<Response> {
+    let _guard = studio.mutations.lock().await;
     if request
         .headers()
         .get(header::CONTENT_TYPE)
@@ -447,6 +557,27 @@ async fn import_project(
             "Hay videos en proceso. Inténtalo de nuevo en un momento.",
         )
     })?;
+    let target = if let Some(id) = query.get("projectId") {
+        ensure_idle(&studio, id).await?;
+        let document = studio.documents.load(id).await.map_err(document_error)?;
+        if document["archived"] == true || document["deleted"] == true {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "Restaura el proyecto antes de importar.",
+            ));
+        }
+        if query.get("revision").and_then(|s| s.parse::<u64>().ok())
+            != document["revision"].as_u64()
+        {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "El proyecto cambió. Vuelve a abrirlo.",
+            ));
+        }
+        Some(document)
+    } else {
+        None
+    };
     let id = Uuid::new_v4().to_string();
     let directory = studio.storage.join("projects").join(&id);
     fs::create_dir(&directory).await?;
@@ -471,7 +602,26 @@ async fn import_project(
         let object = value.as_object_mut().unwrap();
         object.extend(visuals.as_object().unwrap().clone());
         object.extend(json!({"id":id,"name":clean_name(query.get("name").map(String::as_str).unwrap_or("Video")),"source":"source.media","preview":preview}).as_object().unwrap().clone());
+        if let Some(document) = &target {
+            let previous_id = document["mediaId"].as_str().unwrap();
+            let (previous, previous_dir) = studio.get_project(previous_id).await?;
+            let relink = query.get("mode").is_some_and(|s| s == "relink");
+            if relink && (previous["empty"] == true || fs::try_exists(safe_child(&previous_dir, &previous["source"])?).await?
+                || (previous["duration"].as_f64().unwrap_or(0.0) - media.duration).abs() > 0.1) {
+                return Err(error(StatusCode::CONFLICT, "Para revincular, el video debe faltar y conservar la duración original."));
+            }
+            value["original"] = json!({"id":previous_id,"name":previous["name"],"captions":document["captions"],"empty":previous["empty"] == true});
+        }
         fs::write(directory.join("project.json"), serde_json::to_vec(&value).map_err(anyhow::Error::from)?).await?;
+        if let Some(mut document) = target.clone() {
+            document["mediaId"] = json!(id);
+            if !query.get("mode").is_some_and(|s| s == "relink") {
+                document["captions"] = json!([]);
+                document["selected"] = Value::Null;
+                document["current"] = json!(0);
+            }
+            studio.documents.save(document["projectId"].as_str().unwrap(), &document).await.map_err(document_error)?;
+        }
         Ok::<_, ApiError>((StatusCode::CREATED, Json(public_project(value))).into_response())
     }.await;
     if operation.is_err() {
@@ -561,6 +711,15 @@ async fn queue_job(
         .map_err(|_| error(StatusCode::BAD_REQUEST, "La solicitud no es válida."))?;
     if !body.is_object() {
         return Err(error(StatusCode::BAD_REQUEST, "La solicitud no es válida."));
+    }
+    let guard = studio.mutations.lock().await;
+    ensure_idle(&studio, &id).await?;
+    let document = studio.documents.load(&id).await.map_err(document_error)?;
+    if document["archived"] == true || document["deleted"] == true {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "Restaura el proyecto antes de procesarlo.",
+        ));
     }
     let (project, project_dir) = studio.get_project(&id).await?;
     let media: Media = serde_json::from_value(project.clone()).map_err(anyhow::Error::from)?;
@@ -655,6 +814,7 @@ async fn queue_job(
         project_id: project["id"].as_str().unwrap_or("").into(),
     });
     studio.jobs.write().await.insert(id.clone(), job.clone());
+    drop(guard);
     tokio::spawn(async move {
         let _permit = permit;
         let result = async {

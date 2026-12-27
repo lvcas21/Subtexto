@@ -22,6 +22,7 @@
         <button id="rename-project" class="icon-btn tiny" type="button" title="Renombrar proyecto" aria-label="Renombrar proyecto"><i data-icon="edit"></i></button>
       </div>
       <div class="top-actions">
+        <button id="projects-button" class="button secondary" type="button"><i data-icon="folder"></i><span>Proyectos</span></button>
         <button id="import-button" class="button secondary" type="button"><i data-icon="upload"></i><span>Importar video</span></button>
         <button id="export-button" class="button primary" type="button"><i data-icon="download"></i><span>Exportar</span></button>
       </div>
@@ -227,6 +228,12 @@
     <h2>¿Generar subtítulos de nuevo?</h2>
     <p>La transcripción automática reemplazará los subtítulos actuales. Puedes recuperarlos con Deshacer.</p>
     <div class="dialog-actions"><button id="confirm-cancel" class="button secondary" type="button">Cancelar</button><button id="confirm-generate" class="button primary" type="button">Generar subtítulos</button></div>
+  </dialog>
+  <dialog id="projects-dialog" class="dialog projects-dialog">
+    <div class="dialog-header"><h2>Mis proyectos</h2><button class="icon-btn" data-close="projects-dialog" type="button" aria-label="Cerrar biblioteca"><i data-icon="close"></i></button></div>
+    <div class="library-toolbar"><button id="new-project" class="button primary" type="button">Nuevo proyecto</button><button id="library-import" class="button secondary" type="button">Importar video nuevo</button><select id="library-filter" aria-label="Estado de los proyectos"><option value="active">Activos</option><option value="archived">Archivados</option><option value="trash">Papelera</option></select></div>
+    <p class="style-help">Un video por proyecto. La papelera conserva los archivos y permite restaurarlos.</p>
+    <div id="project-library" aria-live="polite"></div>
   </dialog>
 </body>
 </html>
