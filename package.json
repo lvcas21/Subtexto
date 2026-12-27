@@ -15,5 +15,8 @@
     "build": "node scripts/cargo.cjs build --release -p subtexto-desktop",
     "licenses": "node scripts/licenses.cjs",
     "bundle:windows": "node scripts/tauri.cjs bundle --bundles nsis --ci"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
   }
 }

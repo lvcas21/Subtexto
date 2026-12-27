@@ -4,12 +4,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
-const { chromium } = require(path.join(root, '.tools/browser-tests/node_modules/playwright'));
+const { chromium } = require('playwright');
+const { serverBinary, browserOptions, mediaBinary, captureFailure } = require('./test-runtime.cjs');
 const output = path.join(root, 'test-output', 'editor-' + Date.now());
 fs.mkdirSync(output, { recursive: true });
-const runtime = process.env.SUBTEXTO_RUNTIME || path.join(root, 'resources/runtime');
-const ffmpeg = process.env.SUBTEXTO_FFMPEG || path.join(runtime, 'win32-x64/ffmpeg.exe');
-const child = spawn(path.join(root, 'target/debug/subtexto-core.exe'), [], { cwd:root, windowsHide:true, env:{...process.env,PORT:'0',SUBTEXTO_DATA:output,SUBTEXTO_EXIT_ON_STDIN_CLOSE:'1'},stdio:['pipe','pipe','pipe'] });
+const ffmpeg = mediaBinary('ffmpeg');
+const child = spawn(serverBinary, [], { cwd:root, windowsHide:true, env:{...process.env,PORT:'0',SUBTEXTO_DATA:output,SUBTEXTO_EXIT_ON_STDIN_CLOSE:'1'},stdio:['pipe','pipe','pipe'] });
 let origin, browser;
 let diagnostics=''; child.stderr.on('data',chunk=>{diagnostics+=chunk;});
 const ready = new Promise((resolve,reject)=>{
@@ -46,8 +46,9 @@ function frame(file,time) {
 }
 async function main(){
   await ready;
-  browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
+  browser=await chromium.launch(browserOptions);
   const page=await browser.newPage({viewport:{width:1440,height:1000}});
+  await page.context().tracing.start({screenshots:true,snapshots:true});
   page.on('pageerror',error=>errors.push(error.message));
   await page.goto(origin); await page.locator('#caption-overlay').waitFor({state:'visible'});
   await page.evaluate(captions=>localStorage.setItem('subtexto-project-v1',JSON.stringify({id:'demo',name:'Prueba',captions,current:0.4,style:{mode:'karaoke',font:'georgia',x:50,y:60},language:'es'})),sample);
@@ -126,6 +127,6 @@ async function main(){
   assert.deepEqual(errors,[]);console.log('PASS: arrastre dentro de un video vertical 9:16');
   console.log('Resultados: '+output);
 }
-main().catch(error=>{console.error(error.stack);process.exitCode=1;}).finally(async()=>{
+main().catch(async error=>{await captureFailure(browser,output,error);console.error(error.stack);process.exitCode=1;}).finally(async()=>{
   if(browser)await browser.close();child.stdin.end();const fallback=setTimeout(()=>child.kill(),5000);fallback.unref();child.once('exit',()=>clearTimeout(fallback));
 });

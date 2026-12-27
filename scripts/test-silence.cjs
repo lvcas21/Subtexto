@@ -4,15 +4,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
-const { chromium } = require(path.join(root, '.tools/browser-tests/node_modules/playwright'));
+const { chromium } = require('playwright');
+const { serverBinary, browserOptions, mediaBinary, captureFailure } = require('./test-runtime.cjs');
 const output = path.join(root,'test-output','silence-'+Date.now());
 fs.mkdirSync(output,{recursive:true});
-const runtime=process.env.SUBTEXTO_RUNTIME || path.join(root,'resources/runtime');
-const ffmpeg=process.env.SUBTEXTO_FFMPEG || path.join(runtime,'win32-x64/ffmpeg.exe');
-const ffprobe=process.env.SUBTEXTO_FFPROBE || path.join(runtime,'win32-x64/ffprobe.exe');
+const ffmpeg=mediaBinary('ffmpeg');
+const ffprobe=mediaBinary('ffprobe');
 const external=process.env.SUBTEXTO_TEST_ORIGIN;
 if(external && (new URL(external).protocol!=='http:' || new URL(external).hostname!=='127.0.0.1'))throw new Error('Las pruebas solo admiten un servidor local.');
-const child=external?null:spawn(path.join(root,'target/debug/subtexto-core.exe'),[],{cwd:root,windowsHide:true,env:{...process.env,PORT:'0',SUBTEXTO_DATA:output,SUBTEXTO_EXIT_ON_STDIN_CLOSE:'1'},stdio:['pipe','pipe','pipe']});
+const child=external?null:spawn(serverBinary,[],{cwd:root,windowsHide:true,env:{...process.env,PORT:'0',SUBTEXTO_DATA:output,SUBTEXTO_EXIT_ON_STDIN_CLOSE:'1'},stdio:['pipe','pipe','pipe']});
 let origin=external?new URL(external).origin:null,browser,diagnostics='';
 child?.stderr.on('data',chunk=>{diagnostics+=chunk;});
 const ready=external?Promise.resolve():new Promise((resolve,reject)=>{
@@ -88,8 +88,9 @@ async function main(){
   const delayed=await upload(fixture('delayed-audio',3.5,'if(between(t,0.5,1)+between(t,2,2.5),0.15*(random(0)*2-1),0)',{audioDelay:0.4}));
   const delayedPlan=await analyze(delayed);assert(delayedPlan.result.kept[0].start>0.7,JSON.stringify(delayedPlan.result));await cut(delayed,delayedPlan.id,[]);
   console.log('PASS: proyectos antiguos a 60 fps y audio con inicio desplazado');
-  browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
+  browser=await chromium.launch(browserOptions);
   const page=await browser.newPage({viewport:{width:1280,height:1000}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.context().tracing.start({screenshots:true,snapshots:true});
   await page.goto(origin);await page.locator('#caption-overlay').waitFor({state:'visible'});
   await page.evaluate(data=>localStorage.setItem('subtexto-project-v1',JSON.stringify(data)),{id:normal.id,name:'Prueba',captions,current:1.2,style:{font:'georgia',mode:'karaoke',x:45,y:70},language:'es'});
   await page.reload();await page.locator('#silence-button').click();await page.locator('#silence-padding').fill('0.1');await page.locator('#silence-padding').dispatchEvent('change');
@@ -117,6 +118,6 @@ async function main(){
   console.log('PASS: interfaz, vista previa con/sin saltos, cambios de ajustes, aplicación, guardado y restauración');
   console.log('Resultados: '+output);
 }
-main().catch(error=>{console.error(error.stack);process.exitCode=1;}).finally(async()=>{
+main().catch(async error=>{await captureFailure(browser,output,error);console.error(error.stack);process.exitCode=1;}).finally(async()=>{
   if(browser)await browser.close();if(child){child.stdin.end();const timer=setTimeout(()=>child.kill(),5000);timer.unref();child.once('exit',()=>clearTimeout(timer));}
 });

@@ -57,3 +57,42 @@ jobs:
         run: cargo test -p subtexto-core --locked
       - name: Build Windows desktop
         run: cargo build -p subtexto-desktop --locked
+  media:
+    name: Media and browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Prepare Rust
+        run: |
+          rustup toolchain install stable --no-self-update --profile minimal
+          rustup default stable
+      - name: Install test dependencies
+        run: npm ci --ignore-scripts
+      - name: Install FFmpeg and browser
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          npx playwright install --with-deps chrome
+          ffmpeg -version
+          ffprobe -version
+      - name: Build test server
+        run: cargo build -p subtexto-core --locked
+      - name: Test editor and rendered subtitles
+        run: node scripts/test-editor.cjs
+      - name: Test silence cuts and restoration
+        run: node scripts/test-silence.cjs
+      - name: Upload failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: media-browser-failure
+          path: test-output/
+          if-no-files-found: ignore
+          retention-days: 7
