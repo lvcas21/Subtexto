@@ -116,8 +116,10 @@ async function main(){
   console.log('PASS: biblioteca, proyecto vacío, adjuntar video, copia independiente, archivo y papelera recuperables');
   // Relinking recreates managed media without losing the current text or style.
   fs.renameSync(path.join(output,'projects',a.id,'source.media'),path.join(output,'projects',a.id,'source.saved'));
-  await showLibrary();await card(a.id).getByRole('button',{name:'Revincular video',exact:true}).click();
-  await page.locator('#video-input').setInputFiles(file);
+  await showLibrary();
+  const relinkChooser=page.waitForEvent('filechooser');
+  await card(a.id).getByRole('button',{name:'Revincular video',exact:true}).click();
+  await (await relinkChooser).setFiles(file);
   await page.waitForFunction(id=>document.getElementById('save-status').dataset.projectId!==id,a.id);await saved(page);
   const relinked=await json('/api/projects/'+a.id+'/editor');assert.notEqual(relinked.mediaId,a.id);
   assert.equal(relinked.captions[0].text,'Hola mundo');assert.equal(relinked.style.font,'georgia');
