@@ -4,6 +4,8 @@ Editor de subtítulos con reconocimiento local de voz. La migración usa Rust pa
 
 [Roadmap y planificación de las próximas funciones](ROADMAP.md) · [Tablero Kanban privado](https://github.com/users/lvcas21/projects/1/views/3).
 
+Para trabajar en una tarea: [ramas por issue, PRs y revisión de código](CONTRIBUTING.md).
+
 ## Subtítulos y estilo
 
 En **Estilo** puedes elegir **Frase a frase**, **Palabra a palabra** o **Frase con palabra resaltada**. El último modo mantiene visible la frase y colorea únicamente la palabra que se está diciendo; el color es editable.
