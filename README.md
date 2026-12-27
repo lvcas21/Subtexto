@@ -2,7 +2,7 @@
 
 Editor de subtítulos con reconocimiento local de voz. La migración usa Rust para el servidor y Tauri para la ventana de escritorio, conservando el editor HTML/CSS/JavaScript. FFmpeg y Whisper.cpp siguen procesando video y audio.
 
-[Roadmap y planificación de las próximas funciones](ROADMAP.md).
+[Roadmap y planificación de las próximas funciones](ROADMAP.md) · [Tablero Kanban privado](https://github.com/users/lvcas21/projects/1/views/3).
 
 ## Subtítulos y estilo
 

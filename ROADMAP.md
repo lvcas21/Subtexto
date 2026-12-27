@@ -123,7 +123,7 @@ Dependencias: F1. Prioridad: media-alta.
 
 Dependencias: decisión del propietario. Prioridad: bloqueante para U1.
 
-El repositorio y sus releases son privados. Un cliente que solo instala el EXE no tiene automáticamente acceso a esas descargas. **No se incrustará un PAT o credencial personal de GitHub en la aplicación.**
+Al elaborar el plan, el repositorio y sus releases eran privados. La comprobación más reciente informa que el repositorio ahora es público; este trabajo no cambió su visibilidad. Confirmar el canal definitivo y el acceso de los clientes a los artefactos antes de configurar el actualizador. **No se incrustará un PAT o credencial personal de GitHub en la aplicación.**
 
 Opciones para decidir antes de conectar la producción:
 
@@ -182,27 +182,23 @@ Límite recomendado: una tarea de implementación en curso por responsable. Para
 
 | Por definir / bloqueado | Backlog | En curso | En revisión | Hecho |
 | --- | --- | --- | --- | --- |
-| U0: canal para clientes y releases privados | C1, P1, P2, T1, F1, F2, U1, U2, Q1 | — | Plan pendiente de aprobación | Documento de planificación y tareas guardadas; implementación pendiente |
+| U0: canal de actualización para clientes | C1, P1, P2, T1, F1, F2, U1, U2, Q1 | — | Plan pendiente de aprobación | — |
 
 ### Estado de GitHub Projects
 
-El propietario confirmó que habilitó `project` en su token. Sin embargo, al volver a comprobar el 27-12-2026, la credencial disponible en esta sesión sigue mostrando solo `repo`, `workflow` y `gist`; GitHub devuelve `INSUFFICIENT_SCOPES` al consultar Projects. Falta conectar la credencial actualizada, no volver a autorizar el trabajo. No se guardan tokens en el repositorio.
+Acceso verificado y tablero creado: [**Subtexto — Roadmap: Kanban**](https://github.com/users/lvcas21/projects/1/views/3).
 
-Mientras tanto, el plan se conserva en este archivo y en issues del repositorio. **No hay un tablero Kanban nativo creado todavía.** Cuando se habilite el acceso:
-
-1. Crear **Subtexto — Roadmap** como Project privado y vincular `lvcas21/Subtexto`.
-2. Añadir los issues de este roadmap y una vista Board agrupada por estado.
-3. Usar las columnas de arriba, prioridad y orden; enlazar el tablero en este documento y en el issue principal.
-4. Mantener U0 bloqueado y las implementaciones en Backlog hasta aprobar las decisiones y el plan.
-
-También puede crearse manualmente desde GitHub: **Your projects → New project → Board**, mantenerlo privado y añadir los issues de `repo:lvcas21/Subtexto`.
+- Project **privado**, vinculado a `lvcas21/Subtexto`.
+- Vista Board con columnas según el campo Status: Por definir / bloqueado, Backlog, En curso, En revisión y Hecho.
+- Once tarjetas: el issue principal y sus diez subtareas. Plan en revisión, U0 bloqueado y las otras nueve tareas en Backlog.
+- Ninguna implementación en curso ni marcada como hecha. No se guardan tokens en el repositorio.
 
 ## Decisiones y fuentes de referencia
 
 - Confirmado por el usuario: varios proyectos independientes, **un video por proyecto**.
 - Pendiente: modalidad de distribución de actualizaciones para clientes; no cambiar la privacidad del repositorio durante este trabajo.
 - Pendiente para implementación: aprobación visual de la selección de fuentes y diseños, usando muestras comparables.
-- Pendiente de acceso: conectar la credencial actualizada de GitHub Projects para activar el tablero nativo.
+- Completado: acceso a GitHub Projects, tablero privado y tarjetas con sus estados iniciales.
 - [Actualizador oficial de Tauri: firmas, endpoints y artefactos](https://v2.tauri.app/plugin/updater/).
 - [GitHub Projects: API y permisos](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/using-the-api-to-manage-projects).
 - [Bebas Neue: metadatos y licencia de la familia](https://github.com/google/fonts/blob/main/ofl/bebasneue/METADATA.pb).
@@ -225,4 +221,4 @@ También puede crearse manualmente desde GitHub: **Your projects → New project
 | U2 — Aviso e instalación | [#10](https://github.com/lvcas21/Subtexto/issues/10) | Backlog |
 | Q1 — Integración y entrega | [#11](https://github.com/lvcas21/Subtexto/issues/11) | Backlog |
 
-Los estados de esta tabla describen la planificación; todavía no hay campos de un Project nativo sincronizados. La implementación sigue pendiente de aprobación.
+Los estados iniciales de esta tabla están reflejados en el [tablero privado](https://github.com/users/lvcas21/projects/1/views/3). La implementación sigue pendiente de aprobación.
