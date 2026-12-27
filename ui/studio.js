@@ -107,11 +107,17 @@ function editorSnapshot() {
   };
 }
 
+let cacheAvailable = true;
 function cacheDraft(data) {
   try {
     localStorage.setItem('subtexto-draft-v2:' + data.projectId, JSON.stringify(data));
-    if (state.project?.projectId === data.projectId) localStorage.setItem(stateKey, JSON.stringify(data));
-  } catch { /* Durable storage still works when the browser cache is full. */ }
+    if (state.project?.projectId === data.projectId) {
+      localStorage.setItem(stateKey, JSON.stringify(data));
+      cacheAvailable = true;
+    }
+  } catch {
+    if (state.project?.projectId === data.projectId) cacheAvailable = false;
+  }
 }
 
 const saver = new ProjectSaver({
@@ -130,6 +136,13 @@ const saver = new ProjectSaver({
 function save() {
   if (state.project) saver.enqueue(editorSnapshot());
 }
+
+window.addEventListener('beforeunload', event => {
+  if (!cacheAvailable && (saver.pending.size || saver.running)) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+});
 
 function renderButtons() {
   const working = !state.project || state.importing;
@@ -1299,9 +1312,17 @@ async function start() {
   let previous;
   try { previous = JSON.parse(localStorage.getItem(stateKey)); } catch { previous = null; }
   try {
-    const session = await json('/api/session');
-    const id = previous?.id || session.id || 'demo';
+    const session = await json('/api/session').catch(() => ({id:previous?.id || 'demo'}));
+    const legacyDraft = previous && !previous.storageVersion;
+    const id = legacyDraft ? previous.id : session.persisted === false ? (previous?.id || 'demo') : (session.id || previous?.id || 'demo');
     let document = await json('/api/projects/' + encodeURIComponent(id) + '/editor');
+    if (!legacyDraft) {
+      try {
+        const cached = JSON.parse(localStorage.getItem('subtexto-draft-v2:' + document.projectId));
+        if (cached?.storageVersion === 2 && cached.projectId === document.projectId) previous = cached;
+        else if (previous?.projectId !== document.projectId) previous = null;
+      } catch { previous = null; }
+    }
     if (previous && !previous.storageVersion) {
       // Preserve the original browser draft before the one-time migration.
       try {

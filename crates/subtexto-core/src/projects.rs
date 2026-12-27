@@ -358,7 +358,9 @@ impl Store {
         }
         match fs::read(path).await {
             Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({"id":"demo"})),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Ok(json!({"id":"demo","persisted":false}))
+            }
             Err(e) => Err(e.into()),
         }
     }
