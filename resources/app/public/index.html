@@ -41,9 +41,11 @@
         <header class="panel-header">
           <div class="panel-title"><i data-icon="monitor"></i><h2>Vista previa</h2></div>
           <div class="preview-actions">
+            <button id="silence-button" class="button plain silence-button" type="button"><i data-icon="audio"></i><span>Eliminar silencios</span></button>
             <button id="fullscreen" class="icon-btn" type="button" title="Pantalla completa" aria-label="Pantalla completa"><i data-icon="maximize"></i></button>
           </div>
         </header>
+        <div id="cut-summary" class="cut-summary" hidden><span></span><button id="restore-cut" class="button plain" type="button">Volver al original</button></div>
         <div class="media-stage" id="media-stage">
           <div class="screen" id="screen" tabindex="0" role="group" aria-label="Reproductor de video">
             <video id="video" preload="auto" playsinline></video>
@@ -172,6 +174,27 @@
   <input id="video-input" type="file" accept="video/*,.mov,.mkv,.avi,.mpg,.mpeg,.mts,.m4v,.ogv" hidden>
   <div id="drop-overlay" class="drop-overlay" hidden><i data-icon="upload"></i><strong>Suelta tu video aquí</strong><span>MP4, MOV, WebM y más</span></div>
   <div id="toast" class="toast" role="status" hidden></div>
+
+  <dialog id="silence-dialog" class="dialog silence-dialog">
+    <div class="dialog-header"><div class="dialog-icon"><i data-icon="audio"></i></div><button id="silence-close" class="icon-btn" type="button" aria-label="Cerrar eliminación de silencios"><i data-icon="close"></i></button></div>
+    <h2>Eliminar silencios</h2>
+    <p>Detecta pausas por volumen y une los fragmentos restantes. El original se conserva y los subtítulos se reajustan con el video.</p>
+    <div class="silence-settings">
+      <label for="silence-threshold">Umbral (dB)<input id="silence-threshold" type="number" min="-60" max="-15" step="1" value="-35" required></label>
+      <label for="silence-minimum">Silencio mínimo (s)<input id="silence-minimum" type="number" min="0.15" max="5" step="0.05" value="0.5" required></label>
+      <label for="silence-padding">Margen de voz (s)<input id="silence-padding" type="number" min="0" max="0.5" step="0.01" value="0.12" required></label>
+    </div>
+    <p class="style-help">Lo que quede por debajo del umbral se considera silencio. Un valor más alto elimina más audio. El margen conserva un pequeño espacio antes y después de la voz.</p>
+    <div id="silence-progress" class="silence-progress" hidden><span id="silence-status" role="status"></span><progress id="silence-bar" max="100"></progress></div>
+    <p id="silence-summary" class="silence-summary" aria-live="polite">Pulsa Analizar para revisar cuánto se recortará antes de aplicarlo.</p>
+    <div id="silence-preview-panel" hidden>
+      <label class="silence-preview-toggle"><input id="silence-preview-skip" type="checkbox" checked> Saltar los silencios al reproducir la vista previa</label>
+      <video id="silence-preview" preload="metadata" controls playsinline aria-label="Previsualización de los cortes"></video>
+      <p class="style-help">Esta vista previa salta las pausas sobre el video original. Todavía no se ha aplicado ningún corte.</p>
+    </div>
+    <ol id="silence-ranges" class="silence-ranges" aria-label="Pausas que se eliminarán" hidden></ol>
+    <div class="dialog-actions silence-actions"><button id="silence-cancel" class="button secondary" type="button">Cerrar</button><button id="silence-analyze" class="button secondary" type="button">Analizar</button><button id="silence-apply" class="button primary" type="button" disabled>Aplicar cortes</button></div>
+  </dialog>
 
   <dialog id="export-dialog" class="dialog">
     <div class="dialog-header"><div class="dialog-icon"><i data-icon="download"></i></div><button class="icon-btn" data-close="export-dialog" type="button" aria-label="Cerrar"><i data-icon="close"></i></button></div>

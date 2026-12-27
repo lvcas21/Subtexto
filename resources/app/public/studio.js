@@ -1,4 +1,5 @@
 import { DEFAULT_STYLE, FONTS, normalizeStyle, captionWords, hasWordTimings, retimeCaption } from './caption-model.js';
+import { nextKeptTime } from './silence-model.js';
 
 const icons = {
   folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -51,8 +52,10 @@ const stateKey = 'subtexto-project-v1';
 const history = { past: [], future: [] };
 const state = {
   project: null, name: '', captions: [], style: { ...defaultStyle }, selected: null,
-  current: 0, showCaptions: true, language: 'es', zoom: 1, importing: false, generating: null, exporting: null,
+  current: 0, showCaptions: true, language: 'es', zoom: 1, importing: false, generating: null, exporting: null, silencing: null,
 };
+const silence = { analysisId: null, plan: null, projectId: null };
+let silenceAnimation;
 let toastTimer;
 let animation;
 let editingText;
@@ -111,13 +114,17 @@ function save() {
 
 function renderButtons() {
   const working = !state.project || state.importing;
-  $('generate').disabled = working || Boolean(state.generating) || !state.project.hasAudio;
+  const processing = Boolean(state.generating || state.exporting || state.silencing);
+  $('generate').disabled = working || processing || !state.project.hasAudio;
   $('generate').title = state.project && !state.project.hasAudio ? 'El video no tiene audio' : '';
-  $('import-button').disabled = state.importing || Boolean(state.generating || state.exporting);
-  $('export-button').disabled = working || Boolean(state.exporting) || !state.captions.some((caption) => caption.text.trim());
-  $('add-caption').disabled = working;
-  $('undo').disabled = !history.past.length;
-  $('redo').disabled = !history.future.length;
+  $('import-button').disabled = state.importing || processing;
+  $('export-button').disabled = working || processing || !state.captions.some((caption) => caption.text.trim());
+  $('silence-button').disabled = working || processing || !state.project.hasAudio;
+  $('silence-button').title = state.project && !state.project.hasAudio ? 'El video no tiene una pista de audio' : 'Detectar y eliminar pausas';
+  $('restore-cut').disabled = working || processing;
+  $('add-caption').disabled = working || Boolean(state.silencing);
+  $('undo').disabled = !history.past.length || Boolean(state.silencing);
+  $('redo').disabled = !history.future.length || Boolean(state.silencing);
   $('zoom-out').disabled = state.zoom <= 1;
   $('zoom-in').disabled = state.zoom >= 5;
 }
@@ -160,6 +167,7 @@ const post = (url, data) => json(url, {
 
 function loadProject(project, stored = null) {
   video.pause();
+  resetSilenceAnalysis();
   state.project = project;
   state.name = stored?.name || (project.id === 'demo' ? 'Proyecto de ejemplo' : project.name.replace(/\.[^.]+$/, ''));
   state.captions = (stored?.captions || project.captions || []).map(({ id, start, end, text, words }) => ({ id: id || newId(), start, end, text, ...(words ? { words } : {}) }));
@@ -181,6 +189,8 @@ function loadProject(project, stored = null) {
   rangeFill($('zoom'));
   $('source-label').querySelector('span').textContent = project.id === 'demo' ? 'Clip de ejemplo' : project.name;
   $('film-name').textContent = project.name;
+  $('cut-summary').hidden = !project.original;
+  $('cut-summary').querySelector('span').textContent = project.silenceCut ? 'Sin silencios · ' + timecode(project.silenceCut.removedDuration) + ' recortados' : '';
   projectTitle();
   video.poster = project.id === 'demo' ? '/assets/demo-poster.webp' : '';
   const initialTime = state.current;
@@ -821,7 +831,7 @@ function upload(file, progress) {
 }
 
 async function importVideo(file) {
-  if (!file || state.importing || state.generating || state.exporting) return;
+  if (!file || state.importing || state.generating || state.exporting || state.silencing) return;
   if (!file.size || file.size > 2_000_000_000) {
     notify('Selecciona un video de hasta 2 GB.', true);
     return;
@@ -903,7 +913,7 @@ async function waitForJob(id, onProgress) {
 }
 
 async function generate() {
-  if (!state.project || state.generating) return;
+  if (!state.project || state.generating || state.silencing) return;
   state.generating = true;
   renderButtons();
   $('task-progress').hidden = false;
@@ -957,6 +967,174 @@ $('cancel-task').addEventListener('click', async () => {
   }
 });
 
+const silencePreview = $('silence-preview');
+
+function silenceSettings() {
+  const inputs = ['silence-threshold', 'silence-minimum', 'silence-padding'].map($);
+  for (const input of inputs) if (!input.reportValidity()) return null;
+  return { thresholdDb: inputs[0].valueAsNumber, minimumSilence: inputs[1].valueAsNumber, padding: inputs[2].valueAsNumber };
+}
+
+function silenceControls() {
+  const busy = Boolean(state.silencing);
+  $('silence-dialog').querySelectorAll('.silence-settings input').forEach(input => { input.disabled = busy; });
+  $('silence-close').disabled = busy;
+  $('silence-analyze').disabled = busy;
+  $('silence-apply').disabled = busy || !silence.plan?.removed.length || !silence.plan?.kept.length || silence.plan.duration < 0.1;
+  $('silence-cancel').textContent = busy ? 'Cancelar' : 'Cerrar';
+  $('silence-cancel').disabled = state.silencing === true;
+  $('silence-progress').hidden = !busy;
+  renderButtons();
+}
+
+function resetSilenceAnalysis() {
+  silence.analysisId = null;
+  silence.plan = null;
+  silence.projectId = null;
+  silencePreview.pause();
+  silencePreview.removeAttribute('src');
+  silencePreview.load();
+  $('silence-preview-panel').hidden = true;
+  $('silence-ranges').replaceChildren();
+  $('silence-ranges').hidden = true;
+  $('silence-apply').disabled = true;
+}
+
+function showSilencePlan() {
+  const plan = silence.plan;
+  const count = plan.removed.length;
+  if (!plan.kept.length || plan.duration < 0.1) $('silence-summary').textContent = 'Todo el audio se considera silencio. No se puede vaciar el video. Baja el umbral y vuelve a analizar.';
+  else if (!count) $('silence-summary').textContent = 'No se encontraron silencios para eliminar con estos ajustes. El video no cambia.';
+  else $('silence-summary').textContent = count + (count === 1 ? ' pausa para eliminar. ' : ' pausas para eliminar. ') + 'Duración: ' + timecode(plan.originalDuration) + ' → ' + timecode(plan.duration) + '. Se recortarán ' + timecode(plan.removedDuration) + '.';
+  const ranges = $('silence-ranges');
+  ranges.replaceChildren();
+  for (const span of plan.removed.slice(0, 100)) {
+    const row = document.createElement('li');
+    row.textContent = timecode(span.start, 2) + ' — ' + timecode(span.end, 2) + ' (' + (span.end - span.start).toFixed(2) + ' s)';
+    ranges.append(row);
+  }
+  if (count > 100) {
+    const more = document.createElement('li'); more.textContent = 'Y ' + (count - 100) + ' pausas más.'; ranges.append(more);
+  }
+  ranges.hidden = !count;
+  $('silence-preview-panel').hidden = !plan.kept.length || plan.duration < 0.1;
+  $('silence-preview-skip').checked = true;
+  if (plan.kept.length && plan.duration >= 0.1) silencePreview.src = apiProject('video');
+  silenceControls();
+}
+
+$('silence-button').addEventListener('click', () => {
+  if (!state.project || state.silencing || state.importing || state.generating || state.exporting || !state.project.hasAudio) return;
+  video.pause();
+  if (silence.projectId !== state.project.id) {
+    resetSilenceAnalysis();
+    $('silence-summary').textContent = 'Pulsa Analizar para revisar cuánto se recortará antes de aplicarlo.';
+  }
+  silenceControls();
+  $('silence-dialog').showModal();
+});
+for (const id of ['silence-threshold', 'silence-minimum', 'silence-padding']) $(id).addEventListener('change', () => {
+  resetSilenceAnalysis();
+  $('silence-summary').textContent = 'Los ajustes cambiaron. Vuelve a analizar para actualizar los cortes.';
+});
+
+$('silence-analyze').addEventListener('click', async () => {
+  if (state.silencing || !state.project) return;
+  const settings = silenceSettings();
+  if (!settings) return;
+  const projectId = state.project.id;
+  resetSilenceAnalysis();
+  state.silencing = true;
+  $('silence-status').textContent = 'Preparando análisis del audio…';
+  updateProgress($('silence-bar'), null);
+  silenceControls();
+  try {
+    const { id } = await post(apiProject('silences/analyze'), { settings });
+    state.silencing = id;
+    silenceControls();
+    const job = await waitForJob(id, update => { $('silence-status').textContent = update.label; updateProgress($('silence-bar'), update.progress); });
+    if (job && state.project.id === projectId) {
+      silence.analysisId = id;
+      silence.projectId = projectId;
+      silence.plan = job.result;
+      showSilencePlan();
+    } else $('silence-summary').textContent = 'Análisis cancelado.';
+  } catch (error) {
+    $('silence-summary').textContent = error.message;
+    notify(error.message, true);
+  } finally { state.silencing = null; silenceControls(); }
+});
+
+$('silence-apply').addEventListener('click', async () => {
+  if (state.silencing || !silence.analysisId || silence.projectId !== state.project?.id || !silence.plan?.removed.length || !silence.plan?.kept.length) return;
+  silencePreview.pause();
+  const style = structuredClone(state.style), language = state.language;
+  state.silencing = true;
+  $('silence-status').textContent = 'Preparando los cortes…';
+  updateProgress($('silence-bar'), null);
+  silenceControls();
+  try {
+    const { id } = await post(apiProject('silences/cut'), { analysisId: silence.analysisId, captions: state.captions, name: state.name });
+    state.silencing = id;
+    silenceControls();
+    const job = await waitForJob(id, update => { $('silence-status').textContent = update.label; updateProgress($('silence-bar'), update.progress); });
+    if (job) {
+      const project = job.result;
+      $('silence-dialog').close();
+      loadProject(project, { captions: project.captions, name: project.name.replace(/\.mp4$/i, ''), style, language, current: 0 });
+      setTab(false);
+      notify('Silencios eliminados. El video y los subtítulos ya están sincronizados.');
+    } else $('silence-status').textContent = 'Corte cancelado. Se conserva la versión anterior.';
+  } catch (error) {
+    $('silence-summary').textContent = error.message;
+    notify(error.message, true);
+  } finally { state.silencing = null; silenceControls(); }
+});
+
+async function cancelSilence() {
+  if (!state.silencing) { $('silence-dialog').close(); return; }
+  if (typeof state.silencing !== 'string') return;
+  $('silence-cancel').disabled = true;
+  try { await json('/api/jobs/' + state.silencing, { method: 'DELETE' }); }
+  catch (error) { notify(error.message, true); silenceControls(); }
+}
+$('silence-cancel').addEventListener('click', cancelSilence);
+$('silence-close').addEventListener('click', () => { if (!state.silencing) $('silence-dialog').close(); });
+$('silence-dialog').addEventListener('cancel', event => { if (state.silencing) event.preventDefault(); });
+$('silence-dialog').addEventListener('close', () => silencePreview.pause());
+
+function syncSilencePreview() {
+  if (!silence.plan || !$('silence-preview-skip').checked) return;
+  const target = nextKeptTime(silencePreview.currentTime, silence.plan.kept);
+  if (target === null) { silencePreview.pause(); return; }
+  if (target - silencePreview.currentTime > 0.001) silencePreview.currentTime = target;
+}
+function silencePreviewLoop() {
+  syncSilencePreview();
+  if (!silencePreview.paused) silenceAnimation = requestAnimationFrame(silencePreviewLoop);
+}
+silencePreview.addEventListener('play', () => {
+  if (silence.plan?.kept.length && $('silence-preview-skip').checked && nextKeptTime(silencePreview.currentTime, silence.plan.kept) === null) silencePreview.currentTime = silence.plan.kept[0].start;
+  cancelAnimationFrame(silenceAnimation); silencePreviewLoop();
+});
+silencePreview.addEventListener('pause', () => cancelAnimationFrame(silenceAnimation));
+silencePreview.addEventListener('seeked', syncSilencePreview);
+silencePreview.addEventListener('loadedmetadata', () => { if (silence.plan?.kept.length && $('silence-preview-skip').checked) silencePreview.currentTime = silence.plan.kept[0].start; });
+$('silence-preview-skip').addEventListener('change', syncSilencePreview);
+
+$('restore-cut').addEventListener('click', async () => {
+  if (state.importing || state.silencing || state.generating || state.exporting || !state.project?.original) return;
+  const original = state.project.original, style = state.style, language = state.language;
+  video.pause(); state.importing = true; renderButtons();
+  try {
+    const project = await json('/api/projects/' + encodeURIComponent(original.id));
+    loadProject(project, { name: original.name, captions: original.captions, style, language, current: 0 });
+    setTab(false);
+    notify('Se restauraron el video y los subtítulos anteriores al corte.');
+  } catch (error) { notify(error.message, true); }
+  finally { state.importing = false; renderButtons(); }
+});
+
 function srtTime(time) {
   const ms = Math.round(time * 1000);
   const chunks = [
@@ -995,7 +1173,7 @@ function exportBusy(active) {
 }
 
 async function startExport() {
-  if (state.exporting || !state.project) return;
+  if (state.exporting || state.silencing || !state.project) return;
   const format = $('export-dialog').querySelector('input:checked').value;
   if (format === 'srt') {
     exportSrt();

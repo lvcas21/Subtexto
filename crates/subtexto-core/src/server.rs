@@ -1,6 +1,7 @@
 use crate::{
     captions::{normalize_captions, normalize_style},
     media::{Control, JobView, Media, Runtime},
+    silence::{self, Plan, Settings},
 };
 use anyhow::{Context, Result};
 use axum::{
@@ -76,6 +77,16 @@ struct Job {
     directory: PathBuf,
     download_name: String,
     created: SystemTime,
+    operation: Operation,
+    project_id: String,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Operation {
+    Transcribe,
+    Export,
+    AnalyzeSilence,
+    CutSilence,
 }
 
 pub struct Studio {
@@ -165,6 +176,8 @@ impl Studio {
             .route("/api/projects/{id}/sprite", get(sprite))
             .route("/api/projects/{id}/transcribe", post(transcribe))
             .route("/api/projects/{id}/export", post(export))
+            .route("/api/projects/{id}/silences/analyze", post(analyze_silence))
+            .route("/api/projects/{id}/silences/cut", post(cut_silence))
             .route("/api/jobs/{id}", get(job).merge(delete(cancel_job)))
             .route("/api/jobs/{id}/download", get(download))
             .fallback(static_file)
@@ -422,21 +435,36 @@ async fn transcribe(
     RoutePath(id): RoutePath<String>,
     request: Request,
 ) -> ApiResult<Response> {
-    queue_job(studio, id, request, true).await
+    queue_job(studio, id, request, Operation::Transcribe).await
 }
 async fn export(
     State(studio): State<Arc<Studio>>,
     RoutePath(id): RoutePath<String>,
     request: Request,
 ) -> ApiResult<Response> {
-    queue_job(studio, id, request, false).await
+    queue_job(studio, id, request, Operation::Export).await
+}
+
+async fn analyze_silence(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+    request: Request,
+) -> ApiResult<Response> {
+    queue_job(studio, id, request, Operation::AnalyzeSilence).await
+}
+async fn cut_silence(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+    request: Request,
+) -> ApiResult<Response> {
+    queue_job(studio, id, request, Operation::CutSilence).await
 }
 
 async fn queue_job(
     studio: Arc<Studio>,
     id: String,
     request: Request,
-    transcribe: bool,
+    operation: Operation,
 ) -> ApiResult<Response> {
     let bytes = axum::body::to_bytes(request.into_body(), JSON_LIMIT)
         .await
@@ -453,24 +481,61 @@ async fn queue_job(
     }
     let (project, project_dir) = studio.get_project(&id).await?;
     let media: Media = serde_json::from_value(project.clone()).map_err(anyhow::Error::from)?;
-    if transcribe && !media.has_audio {
+    if operation != Operation::Export && !media.has_audio {
         return Err(error(
             StatusCode::BAD_REQUEST,
             "Este video no tiene una pista de audio.",
         ));
     }
     let source = safe_child(&project_dir, &project["source"])?;
-    let captions = if transcribe {
-        Vec::new()
-    } else {
+    let captions = if matches!(operation, Operation::Export | Operation::CutSilence) {
         normalize_captions(&body["captions"], media.duration)?
+    } else {
+        Vec::new()
     };
-    if !transcribe && captions.is_empty() {
+    if operation == Operation::Export && captions.is_empty() {
         return Err(error(
             StatusCode::BAD_REQUEST,
             "Agrega al menos un subtítulo antes de exportar.",
         ));
     }
+    let settings = if operation == Operation::AnalyzeSilence {
+        Some(Settings::parse(&body["settings"])?)
+    } else {
+        None
+    };
+    let plan = if operation == Operation::CutSilence {
+        let analysis = studio
+            .get_job(body["analysisId"].as_str().unwrap_or(""))
+            .await?;
+        let view = analysis.control.view.read().await;
+        if analysis.operation != Operation::AnalyzeSilence
+            || analysis.project_id != id
+            || view.state != "done"
+        {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "Analiza los silencios de este video antes de aplicar el corte.",
+            ));
+        }
+        let plan: Plan =
+            serde_json::from_value(view.result.clone()).map_err(anyhow::Error::from)?;
+        if plan.removed.is_empty() {
+            return Err(error(
+                StatusCode::BAD_REQUEST,
+                "No hay silencios para eliminar con estos ajustes.",
+            ));
+        }
+        if plan.kept.is_empty() || plan.duration < 0.1 {
+            return Err(error(
+                StatusCode::BAD_REQUEST,
+                "El audio completo se considera silencio. Reduce el umbral y vuelve a analizar.",
+            ));
+        }
+        Some(plan)
+    } else {
+        None
+    };
     let permit = studio.processing.clone().try_acquire_owned().map_err(|_| {
         error(
             StatusCode::TOO_MANY_REQUESTS,
@@ -502,12 +567,14 @@ async fn queue_job(
         directory,
         download_name: format!("{name} - subtitulado.mp4"),
         created: SystemTime::now(),
+        operation,
+        project_id: project["id"].as_str().unwrap_or("").into(),
     });
     studio.jobs.write().await.insert(id.clone(), job.clone());
     tokio::spawn(async move {
         let _permit = permit;
-        let operation = async {
-            if transcribe {
+        let result = async {
+            if operation == Operation::Transcribe {
                 let language = body["language"]
                     .as_str()
                     .filter(|s| ["auto", "es", "en", "pt", "fr", "it", "de"].contains(s))
@@ -518,7 +585,7 @@ async fn queue_job(
                         .transcribe(&media, &source, &job.directory, language, &job.control)
                         .await?,
                 )?)
-            } else {
+            } else if operation == Operation::Export {
                 studio
                     .runtime
                     .export(
@@ -531,20 +598,53 @@ async fn queue_job(
                     )
                     .await?;
                 Ok::<_, anyhow::Error>(Value::Null)
+            } else if operation == Operation::AnalyzeSilence {
+                Ok(serde_json::to_value(
+                    studio
+                        .runtime
+                        .analyze_silence(
+                            &media,
+                            &source,
+                            &job.directory,
+                            settings.unwrap(),
+                            &job.control,
+                        )
+                        .await?,
+                )?)
+            } else {
+                create_cut_project(
+                    &studio,
+                    &project,
+                    &media,
+                    &source,
+                    &captions,
+                    &body,
+                    plan.as_ref().unwrap(),
+                    &job,
+                )
+                .await
             }
         }
         .await;
         let mut view = job.control.view.write().await;
+        let mut orphan = None;
         if job.control.cancel.is_cancelled() {
             view.state = "cancelled".into();
             view.error = Some("El proceso se canceló.".into());
+            if operation == Operation::CutSilence {
+                orphan = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|r| r["id"].as_str())
+                    .map(str::to_owned);
+            }
         } else {
-            match operation {
+            match result {
                 Ok(result) => {
                     view.state = "done".into();
                     view.result = result;
                     view.progress = Some(100.);
-                    view.download = !transcribe;
+                    view.download = operation == Operation::Export;
                 }
                 Err(error) => {
                     view.state = "failed".into();
@@ -552,13 +652,63 @@ async fn queue_job(
                 }
             }
         }
-        let clean = transcribe || view.state != "done";
+        let clean = operation != Operation::Export || view.state != "done";
         drop(view);
+        if let Some(id) = orphan {
+            if Uuid::parse_str(&id).is_ok() {
+                let _ = fs::remove_dir_all(studio.storage.join("projects").join(id)).await;
+            }
+        }
         if clean {
             let _ = fs::remove_dir_all(&job.directory).await;
         }
     });
     Ok((StatusCode::ACCEPTED, Json(json!({"id":id}))).into_response())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn create_cut_project(
+    studio: &Arc<Studio>,
+    project: &Value,
+    media: &Media,
+    source: &Path,
+    captions: &[crate::captions::Caption],
+    body: &Value,
+    plan: &Plan,
+    job: &Job,
+) -> Result<Value> {
+    let id = Uuid::new_v4().to_string();
+    let directory = studio.storage.join("projects").join(&id);
+    fs::create_dir(&directory).await?;
+    let runtime = Runtime {
+        root: studio.runtime.root.clone(),
+        shutdown: job.control.cancel.clone(),
+    };
+    let result=async {
+        let output=directory.join("source.mp4");
+        runtime.cut_silence(media,source,&output,&job.directory,plan,&job.control).await?;
+        job.control.label("Actualizando el video y los subtítulos…").await;
+        let updated=runtime.probe(&output).await?;
+        if (updated.duration-plan.duration).abs()>(2./plan.frame_rate).max(0.08) { anyhow::bail!("No se pudo conservar la sincronización al unir los fragmentos. Prueba con una duración mínima de silencio mayor.") }
+        let retimed=silence::retime_captions(captions,&plan.kept);
+        let retimed=normalize_captions(&serde_json::to_value(retimed)?,updated.duration)?;
+        let visuals=runtime.visuals(&updated,&output,&directory).await?;
+        let mut value=serde_json::to_value(&updated)?;
+        let object=value.as_object_mut().unwrap();
+        object.extend(visuals.as_object().unwrap().clone());
+        let name=clean_name(body["name"].as_str().unwrap_or("Video"));
+        object.extend(json!({"id":id,"name":format!("{name} - sin silencios.mp4"),"source":"source.mp4","preview":"source.mp4","captions":retimed,
+            "original":{"id":project["id"],"name":name,"captions":captions},
+            "silenceCut":{"removedDuration":plan.removed_duration,"cuts":plan.removed.len(),"originalDuration":plan.original_duration}
+        }).as_object().unwrap().clone());
+        if job.control.cancel.is_cancelled() { anyhow::bail!("El proceso se canceló.") }
+        fs::write(directory.join("project.json"),serde_json::to_vec(&value)?).await?;
+        Ok::<_,anyhow::Error>(public_project(value))
+    }.await;
+    if result.is_err() || job.control.cancel.is_cancelled() {
+        let _ = fs::remove_dir_all(&directory).await;
+    }
+    result
 }
 
 async fn job(

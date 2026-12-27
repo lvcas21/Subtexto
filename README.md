@@ -12,6 +12,16 @@ Las nuevas transcripciones guardan los tiempos de cada palabra de Whisper, inclu
 
 El **MP4** conserva posición, fuente y resaltado. El **SRT** conserva texto y tiempos; en modo palabra a palabra exporta una entrada por palabra. SRT no incluye posición, tipografía ni resaltado.
 
+## Eliminar silencios
+
+Pulsa **Eliminar silencios**, sobre la vista previa del video. Ajusta el **umbral en dB**, la **duración mínima de la pausa** y el **margen de voz**, y pulsa **Analizar**. El resultado muestra las pausas detectadas, cuánto tiempo se eliminará y la nueva duración. Puedes escuchar la vista previa saltando los silencios o desactivar la casilla para comparar con el original.
+
+**Aplicar cortes** crea un video nuevo con los fragmentos unidos, actualiza la línea de tiempo y reajusta frases y palabras. Mantiene el estilo de los subtítulos. **Volver al original** restaura el video y el texto guardados antes del último corte; esta opción también funciona al volver a abrir la aplicación. El archivo original se conserva.
+
+La detección se basa en el volumen, no en reconocer voz. Con ruido de fondo continuo puede ser necesario cambiar el umbral. Un valor más alto elimina más audio; el margen evita acercar demasiado los cortes a la voz. No se aplican cortes si no se detectan pausas o si todo el audio se considera silencio. Los videos sin pista de audio no admiten esta herramienta.
+
+Los subtítulos con tiempos de palabra se dividen y reajustan con los fragmentos conservados. Si una frase no tiene tiempos de palabra, se conserva su texto completo en el tramo resultante para no descartar correcciones manuales. Puedes volver a transcribir después del corte.
+
 ## Ejecutar
 
 Necesitas Rust estable. En Windows, para el desarrollo habitual de Tauri, instala también las herramientas C++ de Visual Studio y WebView2. Durante esta sesión se preparó un toolchain Rust GNU, LLVM-MinGW y GNU binutils aislado en `.tools`; los comandos npm lo detectan sin modificar el PATH del sistema.
@@ -22,13 +32,14 @@ npm run desktop # ventana Tauri con el servidor Rust integrado
 npm test        # pruebas del núcleo
 npm run test:media # prueba real con FFmpeg, Whisper y el video incluido
 npm run test:ui  # Chrome: arrastre, guardado, modos y exportación real
+npm run test:silence # cortes reales, sincronización, cancelación y restauración
 npm run check   # comprobar núcleo y escritorio
 npm run build   # ejecutable de escritorio en target/release
 ```
 
 No hay dependencias npm; los comandos npm requieren Node solo como lanzador de desarrollo. También puedes usar `cargo run -p subtexto-core` y `cargo run -p subtexto-desktop` con un toolchain instalado. `npm run legacy` ejecuta la versión anterior de Node para comparar resultados. Las pruebas de medios requieren los componentes de `runtime`, pueden tardar varios minutos y dejan los resultados en `test-output`.
 
-Para `test:ui` instala Playwright con `npm install --prefix .tools/browser-tests --no-save --package-lock=false playwright@1`. La prueba usa Chrome instalado en su ubicación estándar de Windows. El modo legacy conserva el backend anterior y no exporta los estilos nuevos.
+Para `test:ui` y `test:silence` instala Playwright con `npm install --prefix .tools/browser-tests --no-save --package-lock=false playwright@1`. Las pruebas usan Chrome instalado en su ubicación estándar de Windows. El modo legacy conserva el backend anterior y no incluye los estilos nuevos ni la eliminación de silencios.
 
 Los binarios de procesamiento y el modelo no se guardan en Git. En esta carpeta ya están presentes en `resources/app/runtime`. En un clon nuevo coloca:
 

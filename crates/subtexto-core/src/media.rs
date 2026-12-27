@@ -1,4 +1,5 @@
 use crate::captions::{self, Caption, Style};
+use crate::silence::{self, Plan, Settings};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -30,6 +31,12 @@ pub struct Media {
     pub video_index: u64,
     pub audio_index: Option<u64>,
     pub browser_ready: bool,
+    #[serde(default = "default_frame_rate")]
+    pub frame_rate: f64,
+}
+
+fn default_frame_rate() -> f64 {
+    30.
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -195,6 +202,146 @@ impl Runtime {
         Ok(output)
     }
 
+    pub async fn analyze_silence(
+        &self,
+        media: &Media,
+        source: &Path,
+        directory: &Path,
+        settings: Settings,
+        control: &Control,
+    ) -> Result<Plan> {
+        if !media.has_audio {
+            bail!("Este video no tiene audio para detectar silencios.")
+        }
+        control.label("Detectando silencios en el audio…").await;
+        // Older saved projects do not carry a frame rate. Read it from the
+        // immutable source so those projects retain their actual frame grid.
+        let actual = Runtime {
+            root: self.root.clone(),
+            shutdown: control.cancel.clone(),
+        }
+        .probe(source)
+        .await?;
+        let filter=format!("aresample=async=1:first_pts=0,silencedetect=noise={}dB:d={},ametadata=mode=print:file=silences.txt",settings.threshold_db,settings.minimum_silence);
+        self.run(
+            "ffmpeg",
+            &strings(&[
+                "-v",
+                "error",
+                "-nostdin",
+                "-y",
+                "-progress",
+                "pipe:2",
+                "-i",
+                &source.to_string_lossy(),
+                "-map",
+                &format!("0:{}", media.audio_index.unwrap_or(0)),
+                "-vn",
+                "-af",
+                &filter,
+                "-f",
+                "null",
+                "-",
+            ]),
+            Some(directory),
+            Some(control),
+        )
+        .await?;
+        let metadata = fs::read_to_string(directory.join("silences.txt")).await?;
+        silence::plan(
+            &silence::parse_metadata(&metadata, media.duration),
+            media.duration,
+            actual.frame_rate,
+            settings,
+        )
+    }
+
+    pub async fn cut_silence(
+        &self,
+        media: &Media,
+        source: &Path,
+        output: &Path,
+        directory: &Path,
+        plan: &Plan,
+        control: &Control,
+    ) -> Result<()> {
+        if plan.kept.is_empty() || plan.duration < 0.1 {
+            bail!("El audio completo se considera silencio. Reduce el umbral y vuelve a analizar.")
+        }
+        if plan.removed.is_empty() {
+            bail!("No hay silencios para eliminar con estos ajustes.")
+        }
+        let count = plan.kept.len();
+        let mut graph = format!(
+            "[0:{}]fps=fps={:.9}:start_time=0,scale=ceil(iw/2)*2:ceil(ih/2)*2,split={count}",
+            media.video_index, plan.frame_rate
+        );
+        for i in 0..count {
+            graph.push_str(&format!("[vi{i}]"));
+        }
+        graph.push_str(&format!(
+            ";[0:{}]aresample=async=1:first_pts=0,asplit={count}",
+            media.audio_index.unwrap_or(0)
+        ));
+        for i in 0..count {
+            graph.push_str(&format!("[ai{i}]"));
+        }
+        for (i, span) in plan.kept.iter().enumerate() {
+            graph.push_str(&format!(";[vi{i}]trim=start={:.9}:end={:.9},setpts=PTS-STARTPTS[v{i}];[ai{i}]atrim=start={:.9}:end={:.9},asetpts=PTS-STARTPTS[a{i}]",span.start,span.end,span.start,span.end));
+        }
+        graph.push(';');
+        for i in 0..count {
+            graph.push_str(&format!("[v{i}][a{i}]"));
+        }
+        graph.push_str(&format!("concat=n={count}:v=1:a=1[v][a]\n"));
+        fs::write(directory.join("cut.ffgraph"), graph).await?;
+        control.label("Uniendo los fragmentos sin silencios…").await;
+        let rendering = Control {
+            duration: plan.duration,
+            ..control.clone()
+        };
+        self.run(
+            "ffmpeg",
+            &strings(&[
+                "-v",
+                "error",
+                "-nostdin",
+                "-y",
+                "-progress",
+                "pipe:2",
+                "-i",
+                &source.to_string_lossy(),
+                "-filter_complex_script",
+                "cut.ffgraph",
+                "-map",
+                "[v]",
+                "-map",
+                "[a]",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "19",
+                "-pix_fmt",
+                "yuv420p",
+                "-fps_mode",
+                "cfr",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
+                &output.to_string_lossy(),
+            ]),
+            Some(directory),
+            Some(&rendering),
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn probe(&self, file: &Path) -> Result<Media> {
         let output = self
             .run(
@@ -254,6 +401,13 @@ impl Runtime {
             has_audio: audio.is_some(),
             video_index: video["index"].as_u64().unwrap_or(0),
             audio_index: audio.and_then(|a| a["index"].as_u64()),
+            frame_rate: video["avg_frame_rate"]
+                .as_str()
+                .and_then(|s| s.split_once('/'))
+                .and_then(|(a, b)| Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?))
+                .filter(|v| v.is_finite() && *v > 0.)
+                .unwrap_or(30.)
+                .clamp(1., 120.),
             browser_ready: video["codec_name"] == "h264"
                 && video["pix_fmt"] == "yuv420p"
                 && value["format"]["format_name"]

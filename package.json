@@ -1,13 +1,14 @@
 {
   "name": "subtexto-workspace",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "description": "Subtexto: servidor Rust y aplicación Tauri",
   "scripts": {
     "start": "node scripts/cargo.cjs run -p subtexto-core",
     "desktop": "node scripts/cargo.cjs run -p subtexto-desktop",
-    "test": "node scripts/cargo.cjs test -p subtexto-core && node --test tests/caption-model.test.mjs",
+    "test": "node scripts/cargo.cjs test -p subtexto-core && node --test tests/*.test.mjs",
+    "test:silence": "node scripts/cargo.cjs build -p subtexto-core && node scripts/test-silence.cjs",
     "test:ui": "node scripts/cargo.cjs build -p subtexto-core && node scripts/test-editor.cjs",
     "test:media": "node scripts/cargo.cjs build -p subtexto-core && node scripts/smoke.cjs",
     "check": "node scripts/cargo.cjs check --workspace",
