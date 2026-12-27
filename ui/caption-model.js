@@ -29,10 +29,10 @@ export function hasWordTimings(caption) {
   const tokens = caption.text.trim().split(/\s+/u).filter(Boolean);
   const words = caption.words;
   if (!Array.isArray(words) || words.length !== tokens.length || !tokens.length) return false;
-  let end = caption.start;
+  let end = -Infinity;
   return words.every((word, index) => {
     const valid = word.text === tokens[index] && Number.isFinite(word.start) && Number.isFinite(word.end)
-      && word.start >= end - 1e-6 && word.end > word.start && word.end <= caption.end + 1e-6;
+      && word.start >= end - 1e-6 && word.end > word.start;
     end = word.end;
     return valid;
   });
@@ -53,13 +53,24 @@ export function captionWords(caption) {
 export function retimeCaption(caption, start, end) {
   const previousStart = caption.start;
   const previousDuration = caption.end - previousStart;
-  if (hasWordTimings(caption) && previousDuration > 0) {
+  if (hasWordTimings(caption) && previousDuration > 0 && Math.abs((end - start) - previousDuration) < 1e-6) {
     caption.words = caption.words.map(word => ({
       ...word,
-      start: start + (word.start - previousStart) / previousDuration * (end - start),
-      end: start + (word.end - previousStart) / previousDuration * (end - start),
+      start: word.start + start - previousStart,
+      end: word.end + start - previousStart,
     }));
-  } else delete caption.words;
+  } else if (!hasWordTimings(caption)) delete caption.words;
   caption.start = start;
   caption.end = end;
+}
+
+export function visibleWords(caption) {
+  return captionWords(caption).map(word => ({...word,start:Math.max(word.start,caption.start),end:Math.min(word.end,caption.end)})).filter(word => word.end > word.start);
+}
+
+export function trimBounds(caption, edge, time, duration, frameRate = 30) {
+  const minimum = Math.min(duration, Math.max(0.05, 1 / Math.max(1, frameRate)));
+  return edge === 'start'
+    ? {start:clamp(time,0,caption.end - minimum),end:caption.end}
+    : {start:caption.start,end:clamp(time,caption.start + minimum,duration)};
 }

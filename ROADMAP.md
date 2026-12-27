@@ -1,10 +1,10 @@
 # Roadmap de Subtexto
 
-Estado: **D1, C1, D2, P1 y U0 completados. P2 en implementación.**
+Estado: **D1, C1, D2, P1, P2 y U0 completados. T1 en implementación.**
 
 D1 está completado mediante la PR #13. U0 está resuelto con GitHub Releases.
-C1 se integró en la PR #14, D2 en #16 y P1 en #17. Sigue P2, biblioteca de proyectos,
-en su propia rama. Después: T1, F1, F2, U1, U2 y Q1. Los merges a main no crean releases.
+C1 se integró en la PR #14, D2 en #16, P1 en #17 y P2 en #18. Sigue T1, bordes de
+subtítulos, en su propia rama. Después: F1, F2, U1, U2 y Q1. Los merges a main no crean releases.
 
 Fecha: 27 de diciembre de 2026, America/Santiago.
 
