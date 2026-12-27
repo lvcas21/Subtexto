@@ -617,6 +617,7 @@ impl Runtime {
         control: &Control,
     ) -> Result<PathBuf> {
         let mut file = fs::File::create(directory.join("subtitles.ass")).await?;
+        crate::fonts::prepare(style.font, directory).await?;
         file.write_all(captions::to_ass(captions, style, media.width, media.height).as_bytes())
             .await?;
         file.flush().await?;
@@ -628,7 +629,7 @@ impl Runtime {
             "-progress",
             "pipe:2",
             "-vf",
-            "scale=ceil(iw/2)*2:ceil(ih/2)*2,ass=subtitles.ass",
+            "scale=ceil(iw/2)*2:ceil(ih/2)*2,ass=subtitles.ass:fontsdir=fonts",
             "-c:v",
             "libx264",
             "-crf",

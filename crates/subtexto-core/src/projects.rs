@@ -279,14 +279,7 @@ impl Store {
             .unwrap_or("es");
         let current = body["current"].as_f64().unwrap_or(0.).clamp(0., duration);
         let style = crate::captions::normalize_style(&body["style"]);
-        let font = match style.font {
-            "Verdana" => "verdana",
-            "Georgia" => "georgia",
-            "Trebuchet MS" => "trebuchet",
-            "Courier New" => "courier",
-            "Impact" => "impact",
-            _ => "arial",
-        };
+        let font = crate::fonts::id(style.font);
         let mut value = old.clone();
         value["mediaId"] = json!(target);
         value["revision"] = json!(old["revision"]
@@ -514,6 +507,24 @@ mod tests {
     }
     fn draft(revision: u64, text: &str) -> Value {
         json!({"revision":revision,"name":text,"captions":[{"id":"cue-a","start":1.,"end":4.,"text":text}],"style":{"font":"georgia","mode":"word","x":34,"y":61},"language":"en","current":2.5,"selected":"cue-a"})
+    }
+
+    #[tokio::test]
+    async fn every_bundled_font_survives_durable_normalization() {
+        let temp = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4().to_string();
+        fixture(temp.path(), &id, None).await;
+        let store = Store::new(temp.path().into());
+        for (revision, font) in crate::fonts::catalog().iter().enumerate() {
+            let mut document = draft(revision as u64, "Español: ¡qué emoción!");
+            document["style"]["font"] = json!(font.id);
+            let saved = store.save(&id, &document).await.unwrap();
+            assert_eq!(saved["style"]["font"], font.id);
+            assert_eq!(
+                crate::captions::normalize_style(&saved["style"]).font,
+                font.family
+            );
+        }
     }
 
     #[tokio::test]

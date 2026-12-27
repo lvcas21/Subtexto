@@ -1,4 +1,6 @@
+import bundledFonts from './assets/fonts/catalog.json' with {type:'json'};
 export const FONTS = Object.freeze({
+  ...Object.fromEntries(bundledFonts.map(font => [font.id,font])),
   arial: { family: 'Arial', weight: 700 },
   verdana: { family: 'Verdana', weight: 700 },
   georgia: { family: 'Georgia', weight: 700 },

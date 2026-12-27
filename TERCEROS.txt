@@ -40,3 +40,12 @@ https://huggingface.co/datasets/google/fleurs
 https://creativecommons.org/licenses/by/4.0/
 
 La imagen ilustrativa del ejemplo se generÃ³ para Subtexto.
+
+Fuentes de subtítulos incluidas (SIL Open Font License 1.1)
+Anton, Bebas Neue, Barlow Condensed Bold, Poppins Bold, Archivo Black,
+Lilita One, Alfa Slab One y Patua One.
+Archivos originales sin modificar, obtenidos de google/fonts, revisión
+d50d12f162efc7bde4ce60f64b03949c56c9f317. Cada familia conserva su copyright
+y licencia OFL en licenses/subtitle-fonts/OFL-<familia>.txt.
+Procedencia y SHA-256 por archivo: licenses/subtitle-fonts/catalog.json.
+https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl
