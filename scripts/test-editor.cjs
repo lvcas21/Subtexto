@@ -20,8 +20,8 @@ const ready = new Promise((resolve,reject)=>{
 const sample = [{ id:'test-phrase', start:0, end:3, text:'Hola mundo', words:[{start:0.2,end:0.8,text:'Hola'},{start:1.2,end:2,text:'mundo'}] }];
 const errors=[];
 async function json(url,init) { const response=await fetch(origin+url,init);const value=await response.json();assert(response.ok,JSON.stringify(value));return value; }
-async function exportVideo(project,mode) {
-  const task=await json('/api/projects/'+project.id+'/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({captions:sample,style:{mode,font:'georgia',x:25,y:35,highlight:'#ffff00'},name:mode})});
+async function exportVideo(project,mode,captions=sample) {
+  const task=await json('/api/projects/'+project.id+'/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({captions,style:{mode,font:'georgia',x:25,y:35,highlight:'#ffff00'},name:mode})});
   const deadline=Date.now()+30000;
   while(Date.now()<deadline){
     const job=await json('/api/jobs/'+task.id);
@@ -87,7 +87,35 @@ async function main(){
   await page.locator('#caption-font').selectOption('impact');assert((await page.locator('#caption-overlay').evaluate(node=>getComputedStyle(node).fontFamily)).includes('Impact'));
   await page.locator('#transcript-tab').click();
   await page.getByLabel('Fin del subtítulo 1',{exact:true}).fill('00:04.00');await page.getByLabel('Fin del subtítulo 1',{exact:true}).dispatchEvent('change');
-  const changed=(await stored()).captions[0];assert(Math.abs(changed.words[0].end-0.8*4/3)<1e-6);
+  const changed=(await stored()).captions[0];assert(Math.abs(changed.words[0].end-0.8)<1e-6);
+  // Both edges trim the visible window while retaining original voice timing.
+  let bounds=await page.locator('.timeline-clip').boundingBox();
+  const laneWidth=await page.locator('#timeline-inner').evaluate(node=>node.clientWidth);
+  const videoDuration=await page.locator('#video').evaluate(node=>node.duration);
+  const dx=laneWidth/videoDuration;
+  await page.mouse.move(bounds.x,bounds.y+bounds.height/2);await page.mouse.down();await page.mouse.move(bounds.x+dx,bounds.y+bounds.height/2,{steps:6});await page.mouse.up();
+  const trimmed=(await stored()).captions[0];assert(trimmed.start>0.9&&trimmed.start<1.1);assert.equal(trimmed.end,changed.end);assert.deepEqual(trimmed.words,changed.words);
+  await page.locator('#undo').click();assert.equal((await stored()).captions[0].start,changed.start);
+  await page.locator('#redo').click();assert.equal((await stored()).captions[0].start,trimmed.start);
+  await page.locator('#undo').click();
+  await page.locator('#zoom').fill('3');await page.locator('#zoom').dispatchEvent('input');
+  await page.locator('#timeline-scroll').evaluate(node=>{node.scrollLeft=200;});
+  const endHandle=page.locator('.timeline-clip [data-edge=end]');await endHandle.scrollIntoViewIfNeeded();
+  bounds=await endHandle.boundingBox();
+  const zoomedWidth=await page.locator('#timeline-inner').evaluate(node=>node.clientWidth);
+  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);await page.mouse.down();await page.mouse.move(bounds.x+bounds.width/2-zoomedWidth/videoDuration,bounds.y+bounds.height/2,{steps:6});await page.mouse.up();
+  const rightTrim=(await stored()).captions[0];assert(Math.abs(rightTrim.end-3)<.1);assert.equal(rightTrim.start,0);assert.deepEqual(rightTrim.words,changed.words);
+  await page.locator('#undo').click();
+  const startHandle=page.locator('.timeline-clip [data-edge=start]');await startHandle.scrollIntoViewIfNeeded();bounds=await startHandle.boundingBox();
+  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);await page.mouse.down();await page.mouse.move(bounds.x+bounds.width/2+50,bounds.y+bounds.height/2);
+  await page.locator('.timeline-clip').dispatchEvent('pointercancel',{pointerId:1});await page.mouse.up();
+  assert.deepEqual((await stored()).captions[0],changed);
+  await page.locator('.timeline-clip [data-edge=start]').focus();await page.keyboard.press('ArrowRight');
+  assert((await stored()).captions[0].start>0);assert.deepEqual((await stored()).captions[0].words,changed.words);
+  await page.locator('#undo').click();await page.locator('#fit-timeline').click();
+  await page.reload();await page.waitForFunction(()=>Boolean(document.getElementById('save-status').dataset.projectId));
+  assert.deepEqual((await stored()).captions[0],changed);
+  console.log('PASS: bordes izquierdo/derecho, zoom con scroll, teclado, cancelación y una entrada de deshacer por gesto');
   const clip=await page.locator('.timeline-clip').boundingBox();
   await page.mouse.move(clip.x+clip.width/2,clip.y+clip.height/2);await page.mouse.down();await page.mouse.move(clip.x+clip.width/2+30,clip.y+clip.height/2,{steps:5});await page.mouse.up();
   const shifted=(await stored()).captions[0];assert(shifted.start>changed.start);assert(Math.abs((shifted.words[0].start-changed.words[0].start)-(shifted.start-changed.start))<1e-6);
@@ -116,6 +144,12 @@ async function main(){
   assert(first.yellow>30,JSON.stringify(first));assert(second.yellow>30,JSON.stringify(second));assert(gap.yellow<5,JSON.stringify(gap));assert(first.highlightX<second.highlightX);
   assert(Math.abs(first.centerX-160)<10);
   console.log('PASS: MP4 real con posición libre, fuente, palabra aislada y color activo sincronizado');
+  const trimmedSample=[{...sample[0],start:1.1,end:1.6}];
+  const trimmedWord=await exportVideo(project,'word',trimmedSample);
+  assert.equal(frame(trimmedWord,0.4).count,0);assert(frame(trimmedWord,1.4).count>30);assert.equal(frame(trimmedWord,1.8).count,0);
+  const trimmedKaraoke=await exportVideo(project,'karaoke',trimmedSample);
+  assert.equal(frame(trimmedKaraoke,0.4).count,0);assert(frame(trimmedKaraoke,1.4).yellow>30);assert.equal(frame(trimmedKaraoke,1.8).count,0);
+  console.log('PASS: MP4 recortado respeta la ventana y conserva la sincronía de palabra y resaltado');
   const portrait=path.join(output,'portrait.mp4');
   execFileSync(ffmpeg,['-v','error','-nostdin','-y','-f','lavfi','-i','color=c=black:s=360x640:r=30:d=3','-an','-c:v','libx264','-pix_fmt','yuv420p',portrait],{windowsHide:true});
   await page.locator('#video-input').setInputFiles(portrait);await page.waitForFunction(()=>document.getElementById('video-ratio').textContent==='9:16');

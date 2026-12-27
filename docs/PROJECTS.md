@@ -96,3 +96,15 @@ su proyecto de origen si sus subtítulos y video siguen siendo los mismos. Ante u
 conflicto, se conserva un resultado pendiente en el navegador y se ofrece aplicarlo
 al reabrir. Los cortes y exportaciones mantienen sus diálogos de progreso hasta
 terminar; sus operaciones incompatibles se bloquean sobre el mismo proyecto.
+
+## Ventana de subtítulos (T1)
+
+Los bordes y los campos numéricos recortan únicamente la ventana visible. Los tiempos
+reconocidos de palabras se conservan aunque queden fuera de ella, para poder extender
+el borde de nuevo. Mover el bloque completo traslada también sus palabras. Las palabras
+manuales continúan usando tiempos aproximados dentro de la ventana actual.
+
+Los tiradores admiten puntero y flechas de teclado (un fotograma, Mayús: 100 ms).
+El mínimo es 50 ms o un fotograma si es mayor. Cada gesto genera una sola entrada de
+deshacer y cancelar el puntero restaura los tiempos anteriores. Las exportaciones SRT
+por palabra y MP4 limitan cada palabra a la ventana; el resaltado conserva el reloj de voz.

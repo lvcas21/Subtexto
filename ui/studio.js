@@ -1,4 +1,4 @@
-import { DEFAULT_STYLE, FONTS, normalizeStyle, captionWords, hasWordTimings, retimeCaption } from './caption-model.js';
+import { DEFAULT_STYLE, FONTS, normalizeStyle, captionWords, hasWordTimings, retimeCaption, visibleWords, trimBounds } from './caption-model.js';
 import { nextKeptTime } from './silence-model.js';
 import { ProjectSaver } from './project-save.js';
 import { setupLibrary } from './project-library.js';
@@ -357,7 +357,7 @@ function selectCaption(id, jump = false, scroll = false) {
   });
   const entry = state.captions.find((item) => item.id === id);
   if (jump && entry) {
-    const from = state.style.mode === 'word' ? captionWords(entry)[0]?.start ?? entry.start : entry.start;
+    const from = state.style.mode === 'word' ? visibleWords(entry)[0]?.start ?? entry.start : entry.start;
     // Media clocks round to microseconds; seek just inside the cue so a selected
     // phrase stays visible after moving it to a fractional timeline position.
     seek(Math.min(entry.end - 0.001, from + 0.001));
@@ -373,7 +373,8 @@ function selectCaption(id, jump = false, scroll = false) {
 
 function safeTiming(entry, field, newValue, input) {
   const value = parseTimecode(newValue);
-  const possible = field === 'start' ? value >= 0 && value <= entry.end - .049 : value >= entry.start + .049 && value <= duration() + .005;
+  const bounds = trimBounds(entry,field,value,duration(),state.project.frameRate);
+  const possible = Math.abs(bounds[field] - value) < .00001;
   if (!Number.isFinite(value) || !possible) {
     input.value = timecode(entry[field], 2);
     notify('Ingresa un tiempo válido dentro del video, en formato mm:ss.cc.', true);
@@ -614,49 +615,91 @@ function renderClips() {
   const lane = $('caption-lane');
   lane.replaceChildren();
   for (const [index, entry] of state.captions.entries()) {
-    const clip = document.createElement('button');
-    clip.type = 'button';
+    const clip = document.createElement('div');
+    clip.setAttribute('role','group');
     clip.dataset.id = entry.id;
     clip.className = 'timeline-clip' + (entry.id === state.selected ? ' selected' : '');
-    clip.textContent = clip.title = entry.text.trim() || 'Subtítulo';
+    clip.title = entry.text.trim() || 'Subtítulo';
+    const label = document.createElement('button'); label.type = 'button'; label.className = 'clip-label'; label.textContent = clip.title;
+    clip.append(label);
     clip.style.setProperty('--left', percent(entry.start));
     clip.style.setProperty('--width', percent(entry.end - entry.start));
     clip.setAttribute('aria-label', 'Ir al subtítulo ' + (index + 1) + ', ' + timecode(entry.start, 2));
-    clip.addEventListener('click', () => { selectCaption(entry.id, true, true); save(); });
+    label.setAttribute('aria-label',clip.getAttribute('aria-label'));
+    let suppressClick = false;
+    clip.addEventListener('click', event => {
+      if (suppressClick || event.target.closest('[data-edge]')) return;
+      selectCaption(entry.id, true, true); save();
+    });
+    for (const edge of ['start','end']) {
+      const handle = document.createElement('button'); handle.type = 'button'; handle.className = 'clip-edge'; handle.dataset.edge = edge;
+      handle.setAttribute('aria-label',(edge === 'start' ? 'Inicio' : 'Final') + ' del subtítulo ' + (index + 1));
+      handle.title = 'Arrastra para recortar. Flechas: un fotograma; Mayús: 0,1 segundos.';
+      handle.addEventListener('keydown', event => {
+        if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
+        event.preventDefault(); event.stopPropagation();
+        const step = event.shiftKey ? 0.1 : 1 / Math.max(1,state.project.frameRate || 30);
+        const next = trimBounds(entry,edge,entry[edge] + (event.key === 'ArrowRight' ? step : -step),duration(),state.project.frameRate);
+        if (Math.abs(next[edge] - entry[edge]) < .000001) return;
+        record(); retimeCaption(entry,next.start,next.end); state.selected = entry.id; sortCaptions(); renderEditor(); seek(edge === 'start' ? entry.start + .001 : entry.end - .001); save();
+        $('caption-lane').querySelector('[data-id="' + entry.id + '"] [data-edge="' + edge + '"]')?.focus({preventScroll:true});
+      });
+      clip.append(handle);
+    }
     clip.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return;
       const pointer = event.pointerId;
       const initialX = event.clientX;
-      const original = entry.start;
-      const length = entry.end - original;
+      const initialScroll = timelineScroll.scrollLeft;
+      const edge = event.target.closest('[data-edge]')?.dataset.edge;
+      const original = structuredClone(entry);
+      const previous = snapshot();
+      const initialTime = state.current;
+      const length = entry.end - entry.start;
+      video.pause();
+      state.selected = entry.id;
+      clip.classList.add('selected');
       let moved = false;
-      let candidate = original;
       clip.setPointerCapture(pointer);
       const move = (update) => {
+        if (update.pointerId !== pointer) return;
         if (Math.abs(update.clientX - initialX) < 4 && !moved) return;
         moved = true;
-        candidate = clamp(original + (update.clientX - initialX) / timeline.clientWidth * duration(), 0, duration() - length);
-        clip.style.setProperty('--left', percent(candidate));
+        const delta = (update.clientX - initialX + timelineScroll.scrollLeft - initialScroll) / timeline.clientWidth * duration();
+        const start = clamp(original.start + delta,0,duration() - length);
+        const next = edge ? trimBounds(original,edge,original[edge] + delta,duration(),state.project.frameRate) : {start,end:start + length};
+        Object.assign(entry,structuredClone(original));
+        retimeCaption(entry,next.start,next.end);
+        clip.style.setProperty('--left',percent(entry.start));
+        clip.style.setProperty('--width',percent(entry.end - entry.start));
+        clip.title = timecode(entry.start,2) + ' – ' + timecode(entry.end,2);
+        label.textContent = clip.title;
+        seek(edge === 'end' ? entry.end - .001 : entry.start + .001);
       };
       const finish = (done) => {
+        if (done.pointerId !== pointer) return;
         clip.removeEventListener('pointermove', move);
         clip.removeEventListener('pointerup', finish);
         clip.removeEventListener('pointercancel', finish);
-        if (!moved || done.type === 'pointercancel' || Math.abs(original - candidate) < .005) {
-          clip.style.setProperty('--left', percent(original));
+        clip.removeEventListener('lostpointercapture',finish);
+        if (!moved) { selectCaption(entry.id,!edge,true); save(); return; }
+        if (moved) { suppressClick = true; setTimeout(() => { suppressClick = false; },0); }
+        const changed = Math.abs(original.start - entry.start) > .000001 || Math.abs(original.end - entry.end) > .000001;
+        if (!moved || done.type !== 'pointerup' || !changed) {
+          Object.assign(entry,original); renderEditor(); seek(initialTime);
           return;
         }
-        record();
-        retimeCaption(entry, candidate, candidate + length);
+        record(previous);
         sortCaptions();
         state.selected = entry.id;
         renderEditor();
-        selectCaption(entry.id, true, true);
+        selectCaption(entry.id, false, true);
         save();
       };
       clip.addEventListener('pointermove', move);
       clip.addEventListener('pointerup', finish);
       clip.addEventListener('pointercancel', finish);
+      clip.addEventListener('lostpointercapture',finish);
     });
     lane.append(clip);
   }
@@ -1261,7 +1304,7 @@ function download(url, name) {
 }
 
 function exportSrt() {
-  const captions = state.captions.filter((caption) => caption.text.trim()).flatMap(caption => state.style.mode === 'word' ? captionWords(caption) : [caption]);
+  const captions = state.captions.filter((caption) => caption.text.trim()).flatMap(caption => state.style.mode === 'word' ? visibleWords(caption) : [caption]);
   const text = captions.map((caption, index) => [
     String(index + 1), srtTime(caption.start) + ' --> ' + srtTime(caption.end), caption.text.trim(),
   ].join('\r\n')).join('\r\n\r\n') + '\r\n';

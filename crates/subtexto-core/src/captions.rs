@@ -79,19 +79,20 @@ pub fn normalize_style(value: &Value) -> Style {
     }
 }
 
-fn valid_words(words: &[Word], text: &str, start: f64, end: f64) -> bool {
+fn valid_words(words: &[Word], text: &str) -> bool {
     let tokens: Vec<_> = text.split_whitespace().collect();
     if words.is_empty() || words.len() != tokens.len() {
         return false;
     }
-    let mut previous_end = start;
+    // The visible caption window can be trimmed and later extended again.
+    // Keep the original voice timing independently of that window.
+    let mut previous_end = f64::NEG_INFINITY;
     for (word, token) in words.iter().zip(tokens) {
         if word.text != token
             || !word.start.is_finite()
             || !word.end.is_finite()
             || word.start < previous_end - 1e-6
             || word.end <= word.start
-            || word.end > end + 1e-6
         {
             return false;
         }
@@ -127,7 +128,7 @@ pub fn normalize_captions(value: &Value, duration: f64) -> Result<Vec<Caption>> 
         }
         let mut words: Vec<Word> =
             serde_json::from_value(entry["words"].clone()).unwrap_or_default();
-        if !valid_words(&words, &text, start, end) {
+        if !valid_words(&words, &text) {
             words.clear();
         }
         captions.push(Caption {
@@ -216,7 +217,7 @@ pub fn read_whisper(value: &Value, duration: f64) -> Result<Vec<Caption>> {
 }
 
 pub fn caption_words(caption: &Caption) -> Vec<Word> {
-    if valid_words(&caption.words, &caption.text, caption.start, caption.end) {
+    if valid_words(&caption.words, &caption.text) {
         return caption.words.clone();
     }
     let tokens: Vec<_> = caption.text.split_whitespace().collect();
@@ -300,7 +301,14 @@ pub fn to_ass(captions: &[Caption], style: &Style, width: f64, height: f64) -> S
         let events = if style.mode == "word" {
             caption_words(caption)
                 .into_iter()
-                .map(|word| (word.start, word.end, ass_text(&word.text)))
+                .map(|word| {
+                    (
+                        word.start.max(caption.start),
+                        word.end.min(caption.end),
+                        ass_text(&word.text),
+                    )
+                })
+                .filter(|(start, end, _)| end > start)
                 .collect::<Vec<_>>()
         } else {
             let text = if style.mode == "karaoke" {
@@ -347,6 +355,32 @@ mod tests {
             ],
         }
     }
+    #[test]
+    fn trimmed_words_survive_storage_and_export_only_inside_the_window() {
+        let mut cue = caption();
+        cue.start = 1.4;
+        cue.end = 2.5;
+        let saved = normalize_captions(&json!([cue.clone()]), 4.).unwrap();
+        assert_eq!(saved[0].words, cue.words);
+        let ass = to_ass(
+            &saved,
+            &normalize_style(&json!({"mode":"word"})),
+            1280.,
+            720.,
+        );
+        assert!(ass.contains("0:00:01.40,0:00:01.70"));
+        assert!(ass.contains("0:00:02.00,0:00:02.50"));
+        cue.start = 1.8;
+        let ass = to_ass(
+            &[cue],
+            &normalize_style(&json!({"mode":"word"})),
+            1280.,
+            720.,
+        );
+        assert!(!ass.contains("Hola\n"));
+        assert!(ass.contains("mundo\n"));
+    }
+
     #[test]
     fn normalizes_untrusted_captions_and_word_timings() {
         let values = json!([{"start":8,"end":30,"text":" último "},{"start":-4,"end":2,"text":" primero "},{"start":4,"end":3,"text":"descartar"},{"start":"0","end":2,"text":"descartar"}]);

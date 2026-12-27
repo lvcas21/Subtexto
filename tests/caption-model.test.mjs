@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeStyle, captionWords, hasWordTimings, retimeCaption } from '../ui/caption-model.js';
+import { normalizeStyle, captionWords, hasWordTimings, retimeCaption, visibleWords, trimBounds } from '../ui/caption-model.js';
 
 const caption = () => ({ start: 1, end: 3, text: 'Hola mundo', words: [{ start: 1.1, end: 1.7, text: 'Hola' }, { start: 2, end: 2.8, text: 'mundo' }] });
 test('old styles retain their placement and untrusted styles use safe defaults', () => {
@@ -17,11 +17,24 @@ test('recognized words retain gaps and reject stale or overlapping timings', () 
   input.text = 'Texto cambiado'; assert(!hasWordTimings(input));
   const overlap = caption(); overlap.words[1].start = 1.5; assert(!hasWordTimings(overlap));
 });
-test('moving and resizing phrases keeps word timings aligned', () => {
+test('moving translates voice timing while trimming preserves it for later extension', () => {
   const input = caption(); retimeCaption(input, 3, 5);
   assert(Math.abs(input.words[0].start - 3.1) < 1e-9);
   retimeCaption(input, 3, 7);
-  assert(Math.abs(input.words[0].end - 4.4) < 1e-9); assert(hasWordTimings(input));
+  assert(Math.abs(input.words[0].end - 3.7) < 1e-9); assert(hasWordTimings(input));
+  retimeCaption(input,4,7);
+  assert(hasWordTimings(input)); assert.equal(visibleWords(input).length,1);
+  retimeCaption(input,3,7); assert.equal(visibleWords(input).length,2);
+  retimeCaption(input,3.5,4.5);
+  assert(Math.abs(visibleWords(input)[0].start - 3.5) < 1e-9);
+  assert(Math.abs(visibleWords(input)[1].end - 4.5) < 1e-9);
+});
+test('trim limits respect video bounds, minimum length and slow frame rates', () => {
+  const input = caption();
+  assert.deepEqual(trimBounds(input,'start',-20,10),{start:0,end:3});
+  assert.deepEqual(trimBounds(input,'end',50,10),{start:1,end:10});
+  assert.deepEqual(trimBounds(input,'end',0,10,10),{start:1,end:1.1});
+  assert.deepEqual(trimBounds(input,'start',50,10,60),{start:2.95,end:3});
 });
 test('manual words use bounded character-weighted timings, including Unicode', () => {
   const input = { start: 0, end: 3, text: '😀 hola' };
