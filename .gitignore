@@ -18,10 +18,10 @@
 /dist/
 
 # Componentes de procesamiento, distribuidos por separado
-/resources/app/runtime/models/*.bin
-/resources/app/runtime/win32-x64/
-/resources/app/runtime/linux-x64/
-/resources/app/runtime/darwin-*/
+/resources/runtime/models/*.bin
+/resources/runtime/win32-x64/
+/resources/runtime/linux-x64/
+/resources/runtime/darwin-*/
 
 # Credenciales y archivos de trabajo
 .env

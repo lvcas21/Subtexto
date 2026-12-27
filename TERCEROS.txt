@@ -9,10 +9,6 @@ Las licencias y atribuciones de las dependencias Rust se incluyen en
 THIRD_PARTY_LICENSES.txt. Las licencias de las tipografías se incluyen
 también en la carpeta licenses del programa instalado.
 
-Electron 37.10.3 (referencia de la distribución anterior)
-Licencia MIT. Las licencias de Chromium y Electron acompañan el ejecutable.
-https://github.com/electron/electron/tree/v37.10.3
-
 Whisper.cpp 1.8.3
 Copyright Georgi Gerganov y colaboradores. Licencia MIT.
 El ejecutable independiente para Windows se compiló con llvm-mingw, con

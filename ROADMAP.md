@@ -1,13 +1,13 @@
 # Roadmap de Subtexto
 
-Estado: **plan propuesto, pendiente de aprobación para implementar**.
+Estado: **C1 en implementación. D1 y U0 completados.**
 
-Excepción autorizada: **D1**, configuración de ramas, PRs, CI y CodeRabbit. Las
-funciones de la aplicación mantienen su aprobación pendiente.
+D1 está completado mediante la PR #13. U0 está resuelto con GitHub Releases.
+C1 está autorizado y en implementación en su propia rama.
 
 Fecha: 27 de diciembre de 2026, America/Santiago.
 
-Base de referencia: versión **1.4.0**, commit `e67efe5`. En esta etapa se guardan el plan y las tareas; no se modifican funciones, no se elimina código y no se publica otra versión de la aplicación.
+Base de referencia: versión **1.4.0**, commit `e67efe5`. La tabla de situación describe esa versión base. El progreso actual se consulta en GitHub Projects.
 
 ## Alcance acordado
 
@@ -28,6 +28,8 @@ Base de referencia: versión **1.4.0**, commit `e67efe5`. En esta etapa se guard
 | Código anterior | Siguen presentes `resources/app/server.cjs`, `resources/app/lib/*.cjs`, `resources/app/desktop/main.cjs`, un manifiesto antiguo y referencias `legacy`. | Eliminar lo obsoleto y reorganizar las rutas de interfaz, recursos y pruebas. |
 
 ## Orden recomendado y dependencias
+
+Consultar el [orden de trabajo actualizado](https://github.com/users/lvcas21/projects/1/views/4), con numeración y dependencias nativas entre issues. El estado actual se mantiene en el tablero y en el issue principal.
 
 | Orden | Entrega | Tareas | Condición de salida |
 | --- | --- | --- | --- |
@@ -53,6 +55,8 @@ Dependencias: ninguna. Configuración autorizada por el propietario. [Issue #12]
 **Aceptación:** primera PR con checks aprobados, reglas de `main` verificadas y revisión real de CodeRabbit. La autorización interactiva de la GitHub App corresponde al propietario; el YAML no instala el servicio. La configuración permanece en revisión hasta completar esos pasos.
 
 ## C1 — Retirar el código antiguo y ordenar los recursos
+
+Estado actual: en revisión al abrir la PR de limpieza. Interfaz en `ui/`, runtime en `resources/runtime/`, backend Node/Electron retirado. La distribución Electron local se archiva en `.tools/legacy-electron`, ignorada por Git.
 
 Dependencias: ninguna. Prioridad: alta.
 
@@ -205,7 +209,7 @@ Acceso verificado y tablero creado: [**Subtexto — Roadmap: Kanban**](https://g
 
 - Project **privado**, vinculado a `lvcas21/Subtexto`.
 - Vista Board con columnas según el campo Status: Por definir / bloqueado, Backlog, En curso, En revisión y Hecho.
-- Doce tarjetas: el issue principal y sus once subtareas, incluida D1. Plan y D1 en revisión, U0 bloqueado y las otras nueve tareas en Backlog.
+- Doce tarjetas: el issue principal y sus once subtareas, incluida D1. D1 y U0 completados. C1 en curso o revisión según su PR.
 - Las funciones de la aplicación no se han comenzado ni marcado como hechas. No se guardan tokens en el repositorio.
 
 ## Decisiones y fuentes de referencia
@@ -237,4 +241,4 @@ Acceso verificado y tablero creado: [**Subtexto — Roadmap: Kanban**](https://g
 | U2 — Aviso e instalación | [#10](https://github.com/lvcas21/Subtexto/issues/10) | Backlog |
 | Q1 — Integración y entrega | [#11](https://github.com/lvcas21/Subtexto/issues/11) | Backlog |
 
-Los estados iniciales de esta tabla están reflejados en el [tablero privado](https://github.com/users/lvcas21/projects/1/views/3). La implementación sigue pendiente de aprobación.
+Los estados iniciales de esta tabla están reflejados en el [tablero privado](https://github.com/users/lvcas21/projects/1/views/3). C1 está autorizado. El tablero contiene el estado actualizado.

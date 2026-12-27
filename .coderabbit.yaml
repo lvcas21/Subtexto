@@ -17,7 +17,7 @@ reviews:
     - '!**/target/**'
     - '!**/node_modules/**'
     - '!.tools/**'
-    - '!resources/app/runtime/**'
+    - '!resources/runtime/**'
     - '!THIRD_PARTY_LICENSES.txt'
   path_instructions:
     - path: 'crates/subtexto-core/src/**'
@@ -27,7 +27,7 @@ reviews:
         sin interpolación de comandos de shell. Revisa la sincronización de frases,
         palabras, silencios y exportaciones. Distingue fallos reales de preferencias
         de estilo y conserva la compatibilidad de datos existentes.
-    - path: 'resources/app/public/**'
+    - path: 'ui/**'
       instructions: >-
         Revisa tiempos de subtítulos, deshacer/rehacer, accesibilidad de punteros y
         teclado, guardado y respuestas asíncronas al cambiar de proyecto. Comprueba

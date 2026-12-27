@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const { chromium } = require(path.join(root, '.tools/browser-tests/node_modules/playwright'));
 const output = path.join(root, 'test-output', 'editor-' + Date.now());
 fs.mkdirSync(output, { recursive: true });
-const ffmpeg = path.join(root, 'resources/app/runtime/win32-x64/ffmpeg.exe');
+const ffmpeg = path.join(root, 'resources/runtime/win32-x64/ffmpeg.exe');
 const child = spawn(path.join(root, 'target/debug/subtexto-core.exe'), [], { cwd:root, windowsHide:true, env:{...process.env,PORT:'0',SUBTEXTO_DATA:output,SUBTEXTO_EXIT_ON_STDIN_CLOSE:'1'},stdio:['pipe','pipe','pipe'] });
 let origin, browser;
 let diagnostics=''; child.stderr.on('data',chunk=>{diagnostics+=chunk;});

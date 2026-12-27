@@ -41,21 +41,21 @@ npm run check   # comprobar núcleo y escritorio
 npm run build   # ejecutable de escritorio en target/release
 ```
 
-No hay dependencias npm; los comandos npm requieren Node solo como lanzador de desarrollo. También puedes usar `cargo run -p subtexto-core` y `cargo run -p subtexto-desktop` con un toolchain instalado. `npm run legacy` ejecuta la versión anterior de Node para comparar resultados. Las pruebas de medios requieren los componentes de `runtime`, pueden tardar varios minutos y dejan los resultados en `test-output`.
+No hay dependencias npm; los comandos npm requieren Node solo como lanzador de desarrollo. También puedes usar `cargo run -p subtexto-core` y `cargo run -p subtexto-desktop` con un toolchain instalado. Las pruebas de medios requieren los componentes de `runtime`, pueden tardar varios minutos y dejan los resultados en `test-output`.
 
-Para `test:ui` y `test:silence` instala Playwright con `npm install --prefix .tools/browser-tests --no-save --package-lock=false playwright@1`. Las pruebas usan Chrome instalado en su ubicación estándar de Windows. El modo legacy conserva el backend anterior y no incluye los estilos nuevos ni la eliminación de silencios.
+Para `test:ui` y `test:silence` instala Playwright con `npm install --prefix .tools/browser-tests --no-save --package-lock=false playwright@1`. Las pruebas usan Chrome instalado en su ubicación estándar de Windows.
 
-Los binarios de procesamiento y el modelo no se guardan en Git. En esta carpeta ya están presentes en `resources/app/runtime`. En un clon nuevo coloca:
+Los binarios de procesamiento y el modelo no se guardan en Git. En esta carpeta ya están presentes en `resources/runtime`. En un clon nuevo coloca:
 
 ```text
-resources/app/runtime/
+resources/runtime/
   win32-x64/ffmpeg.exe
   win32-x64/ffprobe.exe
   win32-x64/whisper-cli.exe
   models/ggml-base-q5_1.bin
 ```
 
-En Linux usa `linux-x64` y ejecutables sin `.exe`. Puedes indicar rutas con `SUBTEXTO_RUNTIME`, `SUBTEXTO_FFMPEG`, `SUBTEXTO_FFPROBE`, `SUBTEXTO_WHISPER` y `SUBTEXTO_MODEL`. `SUBTEXTO_DATA` controla el almacenamiento del servidor independiente; Tauri usa su directorio de datos. `PORT` cambia el puerto del servidor. El escritorio mantiene el puerto 41631 para conservar los cambios del editor entre aperturas; cierra la versión Electron antes de iniciarlo.
+En Linux usa `linux-x64` y ejecutables sin `.exe`. Puedes indicar rutas con `SUBTEXTO_RUNTIME`, `SUBTEXTO_FFMPEG`, `SUBTEXTO_FFPROBE`, `SUBTEXTO_WHISPER` y `SUBTEXTO_MODEL`. `SUBTEXTO_DATA` controla el almacenamiento del servidor independiente; Tauri usa su directorio de datos. `PORT` cambia el puerto del servidor. El escritorio mantiene el puerto 41631 para conservar los cambios del editor entre aperturas; cierra otra instancia de Subtexto antes de iniciarlo.
 
 Para crear el instalador Windows, prepara los binarios y el modelo, instala la CLI de Tauri y ejecuta:
 
@@ -72,8 +72,10 @@ El instalador aparece en `target/release/bundle/nsis` e incluye `runtime` y sus 
 
 - `crates/subtexto-core`: API HTTP local, importación, reproducción por rangos, trabajos cancelables, normalización y ASS, FFmpeg y Whisper.
 - `src-tauri`: ventana nativa, instancia única y servidor integrado. La aplicación migrada no necesita Node ni Electron para ejecutarse.
-- `resources/app/public`: interfaz existente y ejemplo.
-- `resources/app/*.cjs`, `lib` y `desktop`: implementación anterior conservada como referencia.
+- `ui`: interfaz existente y ejemplo.
+- `resources/runtime`: ejecutables de medios, modelo y sus licencias.
+- `scripts` y `tests`: herramientas de desarrollo y verificaciones.
+- `docs/history`: atribuciones de la distribución histórica. El código anterior está disponible en Git, en la etiqueta `v1.4.0`.
 
 La migración apunta a reducir la distribución de Chromium/Electron y su consumo de recursos. Todavía se deben medir RAM, tiempo de arranque y procesamiento; no se afirma una mejora de velocidad de Whisper o FFmpeg por cambiar el servidor. Electron y Tauri usan perfiles de navegador separados: los cambios locales del editor anterior no se transfieren automáticamente a la nueva ventana.
 
@@ -90,4 +92,4 @@ La configuración de proyecto en `.codex/config.toml` usa el lanzador relativo a
 
 ## Licencias
 
-Consulta [TERCEROS.txt](TERCEROS.txt) y las licencias de `resources/app/runtime` y `public/assets`. El archivo `LICENSE` recibido en la distribución corresponde a Electron. Los binarios externos, modelos y recursos conservan sus licencias originales.
+Consulta [TERCEROS.txt](TERCEROS.txt) y las licencias de `resources/runtime` y `ui/assets`. La licencia histórica de Electron se conserva en [docs/history/LICENSE-Electron.txt](docs/history/LICENSE-Electron.txt). La licencia del código propio no se define con ese archivo. Los binarios externos, modelos y recursos conservan sus licencias originales.
