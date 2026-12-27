@@ -186,7 +186,7 @@ Límite recomendado: una tarea de implementación en curso por responsable. Para
 
 ### Estado de GitHub Projects
 
-La conexión comprobada el 27-12-2026 tiene `repo`, `workflow` y `gist`, pero GitHub rechazó consultar Projects por falta de `read:project`. Crear y gestionar el tablero requiere autorizar `project` o una conexión con permisos equivalentes de Projects. No se amplían permisos automáticamente.
+El propietario confirmó que habilitó `project` en su token. Sin embargo, al volver a comprobar el 27-12-2026, la credencial disponible en esta sesión sigue mostrando solo `repo`, `workflow` y `gist`; GitHub devuelve `INSUFFICIENT_SCOPES` al consultar Projects. Falta conectar la credencial actualizada, no volver a autorizar el trabajo. No se guardan tokens en el repositorio.
 
 Mientras tanto, el plan se conserva en este archivo y en issues del repositorio. **No hay un tablero Kanban nativo creado todavía.** Cuando se habilite el acceso:
 
@@ -202,7 +202,7 @@ También puede crearse manualmente desde GitHub: **Your projects → New project
 - Confirmado por el usuario: varios proyectos independientes, **un video por proyecto**.
 - Pendiente: modalidad de distribución de actualizaciones para clientes; no cambiar la privacidad del repositorio durante este trabajo.
 - Pendiente para implementación: aprobación visual de la selección de fuentes y diseños, usando muestras comparables.
-- Pendiente de acceso: permiso de GitHub Projects para activar el tablero nativo.
+- Pendiente de acceso: conectar la credencial actualizada de GitHub Projects para activar el tablero nativo.
 - [Actualizador oficial de Tauri: firmas, endpoints y artefactos](https://v2.tauri.app/plugin/updater/).
 - [GitHub Projects: API y permisos](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/using-the-api-to-manage-projects).
 - [Bebas Neue: metadatos y licencia de la familia](https://github.com/google/fonts/blob/main/ofl/bebasneue/METADATA.pb).
@@ -210,4 +210,19 @@ También puede crearse manualmente desde GitHub: **Your projects → New project
 
 ## Seguimiento en GitHub
 
-Los enlaces al issue principal y a cada tarea se incorporarán aquí al guardar esta planificación en GitHub.
+[Issue principal del roadmap](https://github.com/lvcas21/Subtexto/issues/1), con las diez tareas asociadas como subtareas:
+
+| Tarea | Issue | Estado inicial |
+| --- | --- | --- |
+| C1 — Limpieza y recursos | [#2](https://github.com/lvcas21/Subtexto/issues/2) | Backlog |
+| P1 — Persistencia y migración | [#3](https://github.com/lvcas21/Subtexto/issues/3) | Backlog |
+| P2 — Biblioteca de proyectos | [#4](https://github.com/lvcas21/Subtexto/issues/4) | Backlog |
+| T1 — Bordes en la línea de tiempo | [#5](https://github.com/lvcas21/Subtexto/issues/5) | Backlog |
+| F1 — Fuentes incluidas | [#6](https://github.com/lvcas21/Subtexto/issues/6) | Backlog |
+| F2 — Selector visual y diseños | [#7](https://github.com/lvcas21/Subtexto/issues/7) | Backlog |
+| U0 — Canal de actualizaciones | [#8](https://github.com/lvcas21/Subtexto/issues/8) | Por definir / bloqueado |
+| U1 — Actualizador y firmas | [#9](https://github.com/lvcas21/Subtexto/issues/9) | Backlog |
+| U2 — Aviso e instalación | [#10](https://github.com/lvcas21/Subtexto/issues/10) | Backlog |
+| Q1 — Integración y entrega | [#11](https://github.com/lvcas21/Subtexto/issues/11) | Backlog |
+
+Los estados de esta tabla describen la planificación; todavía no hay campos de un Project nativo sincronizados. La implementación sigue pendiente de aprobación.
