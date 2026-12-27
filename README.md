@@ -8,6 +8,11 @@ Para trabajar en una tarea: [ramas por issue, PRs y revisión de código](CONTRI
 
 ## Subtítulos y estilo
 
+El editor guarda los cambios de cada proyecto en disco mediante Rust. Conserva
+una caché de recuperación en el navegador y migra el borrador anterior cuando
+corresponde. Consulta [persistencia y recuperación de proyectos](docs/PROJECTS.md).
+La biblioteca visual de proyectos está prevista en P2 del roadmap.
+
 En **Estilo** puedes elegir **Frase a frase**, **Palabra a palabra** o **Frase con palabra resaltada**. El último modo mantiene visible la frase y colorea únicamente la palabra que se está diciendo; el color es editable.
 
 Arrastra el subtítulo sobre el video para moverlo libremente. También puedes indicar su posición horizontal y vertical en porcentaje, o usar las flechas con el subtítulo enfocado para ajustes finos. La ubicación se aplica a todas las frases, se guarda con el proyecto y admite deshacer/rehacer. Hay seis fuentes: Arial, Verdana, Georgia, Trebuchet MS, Courier New e Impact (fuentes estándar de Windows).
@@ -37,6 +42,7 @@ npm test        # pruebas del núcleo
 npm run test:media # prueba real con FFmpeg, Whisper y el video incluido
 npm run test:ui  # Chrome: arrastre, guardado, modos y exportación real
 npm run test:silence # cortes reales, sincronización, cancelación y restauración
+npm run test:projects # guardado, migración, reinicio y recuperación de proyectos
 npm run check   # comprobar núcleo y escritorio
 npm run build   # ejecutable de escritorio en target/release
 ```

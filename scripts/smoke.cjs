@@ -51,6 +51,7 @@ async function main() {
   console.log('PASS: reproducción con HTTP Range');
   const exportJob = await json('/api/projects/'+project.id+'/export',post({captions:demo.captions,style:{},name:'prueba español'}));
   const exported = await wait(exportJob.id);
+  assert.equal(exported.projectId,project.id);
   assert.equal(exported.state,'done',exported.error);
   const download = await fetch(origin+'/api/jobs/'+exportJob.id+'/download');
   assert(download.ok);assert(download.headers.get('content-disposition').includes("filename*=UTF-8''"));
@@ -58,6 +59,7 @@ async function main() {
   console.log('PASS: exportación MP4 y descarga con nombre Unicode');
   const transcription = await json('/api/projects/'+project.id+'/transcribe',post({language:'es'}));
   const recognized = await wait(transcription.id);
+  assert.equal(recognized.projectId,project.id);
   assert.equal(recognized.state,'done',recognized.error);
   assert(Array.isArray(recognized.result) && recognized.result.length>0);
   assert(recognized.result.every(c=>c.start>=0 && c.end>c.start && c.end<=project.duration && c.text));

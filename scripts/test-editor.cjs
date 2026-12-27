@@ -50,9 +50,9 @@ async function main(){
   const page=await browser.newPage({viewport:{width:1440,height:1000}});
   await page.context().tracing.start({screenshots:true,snapshots:true});
   page.on('pageerror',error=>errors.push(error.message));
-  await page.goto(origin); await page.locator('#caption-overlay').waitFor({state:'visible'});
+  await page.goto(origin);await page.waitForFunction(()=>Boolean(document.getElementById('save-status').dataset.projectId)); await page.locator('#caption-overlay').waitFor({state:'visible'});
   await page.evaluate(captions=>localStorage.setItem('subtexto-project-v1',JSON.stringify({id:'demo',name:'Prueba',captions,current:0.4,style:{mode:'karaoke',font:'georgia',x:50,y:60},language:'es'})),sample);
-  await page.reload(); await page.locator('.caption-word.active').waitFor();
+  await page.reload();await page.waitForFunction(()=>Boolean(document.getElementById('save-status').dataset.projectId)); await page.locator('.caption-word.active').waitFor();
   await page.locator('#style-tab').click();
   assert.equal(await page.locator('.caption-word.active').innerText(),'Hola');
   assert.equal(await page.locator('#caption-font').inputValue(),'georgia');
@@ -65,7 +65,7 @@ async function main(){
   const moved=(await stored()).style;assert(moved.x>before.x+5);assert(moved.y<before.y-5);
   await page.locator('#style-tab').focus();await page.keyboard.press('Control+z');
   assert.equal((await stored()).style.x,before.x);await page.keyboard.press('Control+Shift+z');assert.equal((await stored()).style.x,moved.x);
-  await page.reload();await page.locator('#caption-overlay').waitFor({state:'visible'});assert.equal((await stored()).style.x,moved.x);
+  await page.reload();await page.waitForFunction(()=>Boolean(document.getElementById('save-status').dataset.projectId));await page.locator('#caption-overlay').waitFor({state:'visible'});assert.equal((await stored()).style.x,moved.x);
   const cancelledBefore=(await stored()).style;
   const cancelledBox=await page.locator('#caption-overlay').boundingBox();
   await page.mouse.move(cancelledBox.x+cancelledBox.width/2,cancelledBox.y+cancelledBox.height/2);await page.mouse.down();await page.mouse.move(cancelledBox.x+cancelledBox.width/2+25,cancelledBox.y+cancelledBox.height/2);
