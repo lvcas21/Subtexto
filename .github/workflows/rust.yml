@@ -16,14 +16,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Prepare Rust formatter
         run: |
-          rustup update stable --no-self-update --profile minimal
+          rustup toolchain install stable --no-self-update --profile minimal --component rustfmt
           rustup default stable
-          rustup component add rustfmt
       - name: Check formatting
         run: cargo fmt --all -- --check
   editor:
@@ -31,12 +30,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
+          package-manager-cache: false
       - name: Test subtitle timing and silence preview
         run: node --test tests/*.test.mjs
   windows:
@@ -44,14 +44,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Prepare Rust and Clippy
         run: |
-          rustup update stable --no-self-update --profile minimal
+          rustup toolchain install stable --no-self-update --profile minimal --component clippy
           rustup default stable
-          rustup component add clippy
       - name: Check Rust warnings
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test core
