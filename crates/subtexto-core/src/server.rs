@@ -31,7 +31,7 @@ use tokio::{
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
 use uuid::Uuid;
 
-static PUBLIC: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../resources/app/public");
+static PUBLIC: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../ui");
 const BYTE_LIMIT: u64 = 2_000_000_000;
 const JSON_LIMIT: usize = 6_000_000;
 const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; object-src 'none'; base-uri 'none'";
@@ -67,7 +67,7 @@ impl Config {
                 .unwrap_or_else(|| home.join(".subtexto")),
             runtime: std::env::var_os("SUBTEXTO_RUNTIME")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| root.join("resources/app/runtime")),
+                .unwrap_or_else(|| root.join("resources/runtime")),
         }
     }
 }

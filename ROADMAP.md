@@ -1,13 +1,13 @@
 # Roadmap de Subtexto
 
-Estado: **plan propuesto, pendiente de aprobación para implementar**.
+Estado: **C1 en implementación. D1 y U0 completados.**
 
-Excepción autorizada: **D1**, configuración de ramas, PRs, CI y CodeRabbit. Las
-funciones de la aplicación mantienen su aprobación pendiente.
+D1 está completado mediante la PR #13. U0 está resuelto con GitHub Releases.
+C1 está autorizado y en implementación en su propia rama.
 
 Fecha: 27 de diciembre de 2026, America/Santiago.
 
-Base de referencia: versión **1.4.0**, commit `e67efe5`. En esta etapa se guardan el plan y las tareas; no se modifican funciones, no se elimina código y no se publica otra versión de la aplicación.
+Base de referencia: versión **1.4.0**, commit `e67efe5`. La tabla de situación describe esa versión base. El progreso actual se consulta en GitHub Projects.
 
 ## Alcance acordado
 
@@ -28,6 +28,8 @@ Base de referencia: versión **1.4.0**, commit `e67efe5`. En esta etapa se guard
 | Código anterior | Siguen presentes `resources/app/server.cjs`, `resources/app/lib/*.cjs`, `resources/app/desktop/main.cjs`, un manifiesto antiguo y referencias `legacy`. | Eliminar lo obsoleto y reorganizar las rutas de interfaz, recursos y pruebas. |
 
 ## Orden recomendado y dependencias
+
+Consultar el [orden de trabajo actualizado](https://github.com/users/lvcas21/projects/1/views/4), con numeración y dependencias nativas entre issues. El estado actual se mantiene en el tablero y en el issue principal.
 
 | Orden | Entrega | Tareas | Condición de salida |
 | --- | --- | --- | --- |
@@ -53,6 +55,8 @@ Dependencias: ninguna. Configuración autorizada por el propietario. [Issue #12]
 **Aceptación:** primera PR con checks aprobados, reglas de `main` verificadas y revisión real de CodeRabbit. La autorización interactiva de la GitHub App corresponde al propietario; el YAML no instala el servicio. La configuración permanece en revisión hasta completar esos pasos.
 
 ## C1 — Retirar el código antiguo y ordenar los recursos
+
+Estado actual: en revisión en la [PR #14](https://github.com/lvcas21/Subtexto/pull/14). Interfaz en `ui/`, runtime en `resources/runtime/`, backend Node/Electron retirado. La distribución Electron local se archiva en `.tools/legacy-electron`, ignorada por Git.
 
 Dependencias: ninguna. Prioridad: alta.
 
@@ -134,20 +138,11 @@ Dependencias: F1. Prioridad: media-alta.
 
 **Aceptación:** se percibe una diferencia clara frente a la colección actual; selección y cambios persistentes por proyecto; ningún diseño desplaza los subtítulos ni altera los tiempos; resultado validado en MP4 y video vertical. SRT seguirá conteniendo texto y tiempos.
 
-## U0 — Acordar la distribución de actualizaciones
+## U0 — Distribución mediante GitHub Releases
 
-Dependencias: decisión del propietario. Prioridad: bloqueante para U1.
+Estado: completado. El propietario confirmó GitHub Releases de lvcas21/Subtexto como canal. Instaladores, manifiesto y firmas se publicarán como assets de los releases estables al implementar U1. No se requieren credenciales del desarrollador en el EXE.
 
-Al elaborar el plan, el repositorio y sus releases eran privados. La comprobación más reciente informa que el repositorio ahora es público; este trabajo no cambió su visibilidad. Confirmar el canal definitivo y el acceso de los clientes a los artefactos antes de configurar el actualizador. **No se incrustará un PAT o credencial personal de GitHub en la aplicación.**
-
-Opciones para decidir antes de conectar la producción:
-
-1. Mantener código privado y publicar únicamente instaladores/manifiestos firmados en un repositorio o alojamiento de distribución público. Requiere autorización explícita para hacer públicos esos artefactos.
-2. Mantener también las descargas privadas y usar un servicio de distribución con acceso para clientes. Las credenciales de GitHub permanecen en el servidor; definir alojamiento y autenticación de clientes.
-
-La configuración actual no se cambia durante la planificación. La elección debe quedar registrada con responsable, URL de producción, audiencia y mantenimiento del canal.
-
-**Aceptación:** un cliente sin credenciales del desarrollador puede comprobar y descargar una actualización según la modalidad elegida; no se publica el código ni se cambia la privacidad sin autorización.
+[Issue #8 cerrado](https://github.com/lvcas21/Subtexto/issues/8). U1 conserva sus dependencias C1 y P1.
 
 ## U1 — Actualizador Rust y publicación de artefactos firmados
 
@@ -197,7 +192,7 @@ Límite recomendado: una tarea de implementación en curso por responsable. Para
 
 | Por definir / bloqueado | Backlog | En curso | En revisión | Hecho |
 | --- | --- | --- | --- | --- |
-| U0: canal de actualización para clientes | C1, P1, P2, T1, F1, F2, U1, U2, Q1 | — | Plan pendiente de aprobación; D1: flujo de PRs | — |
+| — | P1, P2, T1, F1, F2, U1, U2, Q1 | — | C1: limpieza (PR #14) | D1, U0 |
 
 ### Estado de GitHub Projects
 
@@ -205,13 +200,13 @@ Acceso verificado y tablero creado: [**Subtexto — Roadmap: Kanban**](https://g
 
 - Project **privado**, vinculado a `lvcas21/Subtexto`.
 - Vista Board con columnas según el campo Status: Por definir / bloqueado, Backlog, En curso, En revisión y Hecho.
-- Doce tarjetas: el issue principal y sus once subtareas, incluida D1. Plan y D1 en revisión, U0 bloqueado y las otras nueve tareas en Backlog.
+- Doce tarjetas: el issue principal y sus once subtareas, incluida D1. D1 y U0 completados. C1 en curso o revisión según su PR.
 - Las funciones de la aplicación no se han comenzado ni marcado como hechas. No se guardan tokens en el repositorio.
 
 ## Decisiones y fuentes de referencia
 
 - Confirmado por el usuario: varios proyectos independientes, **un video por proyecto**.
-- Pendiente: modalidad de distribución de actualizaciones para clientes; no cambiar la privacidad del repositorio durante este trabajo.
+- Confirmado: GitHub Releases como canal de distribución para clientes.
 - Pendiente para implementación: aprobación visual de la selección de fuentes y diseños, usando muestras comparables.
 - Completado: acceso a GitHub Projects, tablero privado y tarjetas con sus estados iniciales.
 - [Actualizador oficial de Tauri: firmas, endpoints y artefactos](https://v2.tauri.app/plugin/updater/).
@@ -237,4 +232,4 @@ Acceso verificado y tablero creado: [**Subtexto — Roadmap: Kanban**](https://g
 | U2 — Aviso e instalación | [#10](https://github.com/lvcas21/Subtexto/issues/10) | Backlog |
 | Q1 — Integración y entrega | [#11](https://github.com/lvcas21/Subtexto/issues/11) | Backlog |
 
-Los estados iniciales de esta tabla están reflejados en el [tablero privado](https://github.com/users/lvcas21/projects/1/views/3). La implementación sigue pendiente de aprobación.
+Los estados iniciales de esta tabla están reflejados en el [tablero privado](https://github.com/users/lvcas21/projects/1/views/3). C1 está autorizado. El tablero contiene el estado actualizado.

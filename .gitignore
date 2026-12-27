@@ -18,6 +18,12 @@
 /dist/
 
 # Componentes de procesamiento, distribuidos por separado
+/resources/runtime/models/*.bin
+/resources/runtime/win32-x64/
+/resources/runtime/linux-x64/
+/resources/runtime/darwin-*/
+
+# Binarios locales de clones anteriores, pendientes de trasladar
 /resources/app/runtime/models/*.bin
 /resources/app/runtime/win32-x64/
 /resources/app/runtime/linux-x64/

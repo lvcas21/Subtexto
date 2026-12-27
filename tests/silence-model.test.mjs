@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nextKeptTime } from '../resources/app/public/silence-model.js';
+import { nextKeptTime } from '../ui/silence-model.js';
 
 test('preview skips leading, internal and trailing silence and supports backwards seeking', () => {
   const kept = [{ start: 1, end: 2 }, { start: 4, end: 5 }];

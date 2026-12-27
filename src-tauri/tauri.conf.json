@@ -3,7 +3,7 @@
   "productName": "Subtexto",
   "version": "1.4.0",
   "identifier": "cl.subtexto.desktop",
-  "build": { "frontendDist": "../resources/app/public" },
+  "build": { "frontendDist": "../ui" },
   "app": {
     "windows": [],
     "security": { "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; object-src 'none'; base-uri 'none'" }
@@ -11,13 +11,13 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "icon": ["icons/icon.ico", "../resources/app/public/assets/icon.png"],
+    "icon": ["icons/icon.ico", "../ui/assets/icon.png"],
     "resources": {
-      "../resources/app/runtime/": "runtime/",
+      "../resources/runtime/": "runtime/",
       "../TERCEROS.txt": "TERCEROS.txt",
       "../THIRD_PARTY_LICENSES.txt": "THIRD_PARTY_LICENSES.txt",
-      "../resources/app/public/assets/OFL-Inter.txt": "licenses/OFL-Inter.txt",
-      "../resources/app/public/assets/OFL-Manrope.txt": "licenses/OFL-Manrope.txt"
+      "../ui/assets/OFL-Inter.txt": "licenses/OFL-Inter.txt",
+      "../ui/assets/OFL-Manrope.txt": "licenses/OFL-Manrope.txt"
     }
   }
 }

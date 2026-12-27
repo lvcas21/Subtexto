@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeStyle, captionWords, hasWordTimings, retimeCaption } from '../resources/app/public/caption-model.js';
+import { normalizeStyle, captionWords, hasWordTimings, retimeCaption } from '../ui/caption-model.js';
 
 const caption = () => ({ start: 1, end: 3, text: 'Hola mundo', words: [{ start: 1.1, end: 1.7, text: 'Hola' }, { start: 2, end: 2.8, text: 'mundo' }] });
 test('old styles retain their placement and untrusted styles use safe defaults', () => {
