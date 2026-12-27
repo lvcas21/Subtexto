@@ -303,3 +303,16 @@ kbd{display:inline-block;background:#30263e;border:1px solid #554367;border-radi
 /* Separate hit areas vertically so very short cues keep both handles reachable. */
 .clip-edge[data-edge=start] { bottom: 45%; top: -5px; }
 .clip-edge[data-edge=end] { top: 55%; bottom: -5px; }
+#browse-fonts { width: 100%; margin-top: 8px; font-size: 11px; }
+.font-dialog { width: min(1000px,94vw); max-height: 88vh; overflow: auto; }
+.font-toolbar { display: flex; gap: 12px; margin: 18px 0; }
+.font-toolbar label { display: grid; gap: 6px; flex: 1; font-size: 12px; color: #bcb3cc; }
+.font-toolbar input { width: 100%; padding: 9px; border: 1px solid #484052; border-radius: 7px; background: #18151f; color: #fff; }
+#font-gallery h3 { margin: 20px 0 10px; font-size: 13px; color: #d7c5ee; }
+.font-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
+.font-card { display: grid; gap: 9px; min-width: 0; text-align: left; border: 1px solid #494051; border-radius: 10px; background: #201b2a; color: #fff; padding: 12px; }
+.font-card:hover, .font-card[aria-pressed=true] { border-color: #c7a4ff; box-shadow: 0 0 0 1px #c7a4ff; }
+.font-card strong { font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.font-card small { font-size: 10px; color: #b9adc8; }
+.font-sample { display: flex; align-items: center; justify-content: center; height: 112px; padding: 8px; background-color: #382945; background-position: center; background-size: cover; border-radius: 6px; font-size: 24px; text-align: center; overflow-wrap: anywhere; overflow: hidden; text-shadow: 0 1px 3px #000,0 0 5px #000; }
+@media(max-width:720px) { .font-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } .font-toolbar { flex-direction: column; } }

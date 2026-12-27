@@ -31,3 +31,17 @@ El instalador incluye también archivos y licencias en `licenses/subtitle-fonts`
 Los tests comprueban hashes, licencias, peso TrueType y caracteres españoles.
 La prueba de navegador carga cada familia y exporta un MP4 real con ella, verifica
 que recibió el mismo TTF y que las ocho familias producen imágenes distintas.
+
+## Selector y diseños
+
+La galería agrupa las familias por Lectura, Titulares, Expresivas y Sistema.
+Permite buscar por nombre y comparar un texto editable sobre el mismo fotograma
+del video activo. Ese texto de muestra no modifica los subtítulos.
+
+La preferencia confirmada es priorizar estilos sobrios y legibles. La primera fila
+destaca Poppins, Barlow Condensed y Patua One. Los cuatro diseños son Compacto,
+Lectura con fondo, Editorial y Lectura limpia. Cambian únicamente familia, tamaño
+y fondo; conservan el modo de aparición, el resaltado elegido, la posición y todos
+los textos y tiempos. Admiten deshacer/rehacer y guardado por proyecto.
+
+Las muestras comparables se generan en `test-output/editor-*/font-comparison.png`.

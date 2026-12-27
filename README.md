@@ -11,11 +11,24 @@ Para trabajar en una tarea: [ramas por issue, PRs y revisión de código](CONTRI
 El editor guarda los cambios de cada proyecto en disco mediante Rust. Conserva
 una caché de recuperación en el navegador y migra el borrador anterior cuando
 corresponde. Consulta [persistencia y recuperación de proyectos](docs/PROJECTS.md).
-La biblioteca visual de proyectos está prevista en P2 del roadmap.
+En **Proyectos** puedes crear, abrir, renombrar, duplicar y archivar proyectos,
+o enviarlos a una papelera recuperable. Cada proyecto tiene un video. Puedes
+reemplazarlo explícitamente o revincularlo si falta, conservando sus datos.
 
 En **Estilo** puedes elegir **Frase a frase**, **Palabra a palabra** o **Frase con palabra resaltada**. El último modo mantiene visible la frase y colorea únicamente la palabra que se está diciendo; el color es editable.
 
-Arrastra el subtítulo sobre el video para moverlo libremente. También puedes indicar su posición horizontal y vertical en porcentaje, o usar las flechas con el subtítulo enfocado para ajustes finos. La ubicación se aplica a todas las frases, se guarda con el proyecto y admite deshacer/rehacer. Hay seis fuentes: Arial, Verdana, Georgia, Trebuchet MS, Courier New e Impact (fuentes estándar de Windows).
+Arrastra el subtítulo sobre el video para moverlo libremente. También puedes indicar su posición horizontal y vertical en porcentaje, o usar las flechas con el subtítulo enfocado para ajustes finos. La ubicación se aplica a todas las frases, se guarda con el proyecto y admite deshacer/rehacer.
+
+Selecciona un bloque en la línea de tiempo y arrastra sus bordes para cambiar inicio
+o final. El centro mueve el bloque completo. Las palabras reconocidas conservan
+su sincronía al recortar y volver a extender el borde. Los tiradores admiten flechas
+de teclado y cada gesto puede deshacerse.
+
+En **Explorar fuentes con mi texto** puedes comparar ocho familias incluidas y las
+seis opciones anteriores sobre el mismo fotograma. La galería prioriza las fuentes
+de lectura. Los diseños Compacto, Lectura con fondo, Editorial y Lectura limpia
+ajustan familia, tamaño y fondo sin cambiar el modo de aparición, la posición,
+el texto ni los tiempos. Consulta [fuentes y licencias](docs/FONTS.md).
 
 Las nuevas transcripciones guardan los tiempos de cada palabra de Whisper, incluidas sus pausas. En texto manual, texto corregido o transcripciones anteriores se distribuyen tiempos aproximados y se muestra un aviso. Volver a generar obtiene tiempos nuevos de la voz. Al mover o cambiar la duración de una frase se reajustan sus tiempos de palabras.
 
