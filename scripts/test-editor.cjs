@@ -89,11 +89,11 @@ async function main(){
   await page.getByLabel('Fin del subtítulo 1',{exact:true}).fill('00:04.00');await page.getByLabel('Fin del subtítulo 1',{exact:true}).dispatchEvent('change');
   const changed=(await stored()).captions[0];assert(Math.abs(changed.words[0].end-0.8)<1e-6);
   // Both edges trim the visible window while retaining original voice timing.
-  let bounds=await page.locator('.timeline-clip').boundingBox();
+  let bounds=await page.locator('.timeline-clip [data-edge=start]').boundingBox();
   const laneWidth=await page.locator('#timeline-inner').evaluate(node=>node.clientWidth);
   const videoDuration=await page.locator('#video').evaluate(node=>node.duration);
   const dx=laneWidth/videoDuration;
-  await page.mouse.move(bounds.x,bounds.y+bounds.height/2);await page.mouse.down();await page.mouse.move(bounds.x+dx,bounds.y+bounds.height/2,{steps:6});await page.mouse.up();
+  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);await page.mouse.down();await page.mouse.move(bounds.x+bounds.width/2+dx,bounds.y+bounds.height/2,{steps:6});await page.mouse.up();
   const trimmed=(await stored()).captions[0];assert(trimmed.start>0.9&&trimmed.start<1.1);assert.equal(trimmed.end,changed.end);assert.deepEqual(trimmed.words,changed.words);
   await page.locator('#undo').click();assert.equal((await stored()).captions[0].start,changed.start);
   await page.locator('#redo').click();assert.equal((await stored()).captions[0].start,trimmed.start);
