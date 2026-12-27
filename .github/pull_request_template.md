@@ -10,7 +10,7 @@ Closes #<!-- número del issue -->
 
 - [ ] Se cumplen los criterios de aceptación del issue.
 - [ ] Los checks obligatorios pasan para el último commit.
-- [ ] Se revisaron y resolvieron los comentarios relevantes de CodeRabbit.
+- [ ] Se revisó el diff y se resolvieron los comentarios relevantes.
 - [ ] La documentación y la compatibilidad de datos están actualizadas cuando corresponde.
 
 ## Riesgos o pendientes

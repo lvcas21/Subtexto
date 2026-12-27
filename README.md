@@ -4,7 +4,7 @@ Editor de subtítulos con reconocimiento local de voz. La migración usa Rust pa
 
 [Roadmap y planificación de las próximas funciones](ROADMAP.md) · [Tablero Kanban privado](https://github.com/users/lvcas21/projects/1/views/3).
 
-Para trabajar en una tarea: [ramas por issue, PRs y revisión de código](CONTRIBUTING.md).
+Para trabajar en una tarea: [ramas por issue, PRs y revisión de código](CONTRIBUTING.md). Para publicar una versión: [procedimiento de releases](RELEASING.md).
 
 ## Subtítulos y estilo
 
@@ -41,9 +41,9 @@ npm run check   # comprobar núcleo y escritorio
 npm run build   # ejecutable de escritorio en target/release
 ```
 
-No hay dependencias npm; los comandos npm requieren Node solo como lanzador de desarrollo. También puedes usar `cargo run -p subtexto-core` y `cargo run -p subtexto-desktop` con un toolchain instalado. Las pruebas de medios requieren los componentes de `runtime`, pueden tardar varios minutos y dejan los resultados en `test-output`.
+Node se utiliza en desarrollo y Playwright en las pruebas de navegador. La aplicación distribuida usa Rust/Tauri. También puedes usar `cargo run -p subtexto-core` y `cargo run -p subtexto-desktop` con un toolchain instalado. Las pruebas de medios requieren los componentes de `runtime`, pueden tardar varios minutos y dejan los resultados en `test-output`.
 
-Para `test:ui` y `test:silence` instala Playwright con `npm install --prefix .tools/browser-tests --no-save --package-lock=false playwright@1`. Las pruebas usan Chrome instalado en su ubicación estándar de Windows.
+Para las pruebas de navegador, instala las dependencias con npm ci --ignore-scripts y prepara Chrome con npx playwright install chrome. Las pruebas usan FFmpeg/FFprobe del runtime configurado o del PATH y funcionan en Windows y Linux. CI genera localmente los videos y el ruido de prueba.
 
 Al actualizar un clon existente, Git conserva los binarios y el modelo ignorados en `resources/app/runtime`. Traslada sus carpetas de plataforma (por ejemplo `win32-x64`) y `models` a `resources/runtime`, junto a las licencias que ya aparecen en la ruta nueva. Como alternativa para desarrollo, configura `SUBTEXTO_RUNTIME` con la ruta anterior. Las pruebas de interfaz y silencios respetan esa variable y las rutas individuales `SUBTEXTO_FFMPEG` y `SUBTEXTO_FFPROBE`. Antes de empaquetar, coloca los recursos en `resources/runtime`, que es la ruta incluida por Tauri.
 

@@ -1,0 +1,43 @@
+# Publicar una versión de Subtexto
+
+Main integra tareas que pasaron revisión y CI. Un merge no publica una versión ni
+cambia lo que descargan los usuarios. GitHub Releases asocia cada versión a una
+etiqueta de Git y a un commit concreto.
+
+## Preparar una entrega
+
+1. Agrupar los issues de la versión y comprobar sus criterios de aceptación.
+2. Integrar sus PRs mediante squash, con los cuatro checks obligatorios aprobados.
+3. Preparar una PR con notas y el mismo número de versión en package.json,
+   crates/subtexto-core/Cargo.toml, src-tauri/Cargo.toml y src-tauri/tauri.conf.json.
+   Actualizar Cargo.lock con Cargo cuando cambien las versiones de los paquetes.
+4. Generar atribuciones e instalador siguiendo README.md, con el runtime, modelo
+   y licencias que se distribuirán a los clientes.
+5. Probar ese instalador en Windows, el arranque, recursos incluidos, importación,
+   transcripción Whisper, MP4/SRT, silencios y conservación de datos existentes.
+6. Publicar instalador validado, notas y checksum en un release del commit probado.
+   Una reconstrucción diferente requiere volver a verificar el binario resultante.
+
+Las correcciones compatibles pueden publicarse como 1.5.1 y las funciones nuevas
+compatibles como 1.6.0. Los cambios incompatibles requieren evaluar una versión mayor.
+Estos números son ejemplos y no comprometen versiones concretas para el roadmap.
+
+## Candidatas y estabilización
+
+Para una prueba previa con usuarios, publicar una prerelease como v1.6.0-rc.1 con
+un instalador identificado con esa versión. Preparar después la versión estable
+con sus metadatos definitivos y verificar su instalador.
+
+Se puede crear temporalmente release/1.6 para corregir una candidata mientras avanza
+otro desarrollo en main. Las correcciones deben quedar también integradas en main.
+No mantenemos una rama pre-prod permanente.
+
+## Límites actuales de la automatización
+
+CI comprueba formato, Clippy, tests Rust y JavaScript, compilación Windows y
+regresiones reales de navegador/FFmpeg. No publica releases. El instalador y la
+transcripción Whisper siguen siendo comprobaciones previas a la entrega.
+
+Cuando se implemente el actualizador, los releases estables incluirán también el
+manifiesto y las firmas. Las prereleases quedarán fuera del canal estable.
+Las claves privadas de publicación se custodian fuera del repositorio.
