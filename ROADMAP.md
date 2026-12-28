@@ -1,6 +1,12 @@
 # Roadmap de Subtexto
 
-Estado: **Roadmap completado y entregado en Subtexto 1.5.0.**
+Plan activo: [próxima versión — precisión, navegación y marca](docs/ROADMAP-NEXT.md),
+[issue #26](https://github.com/lvcas21/Subtexto/issues/26). Prioridad 1: precisión
+del texto reconocido y sincronización. Plan registrado; funcionalidades pendientes.
+
+## Entrega anterior: Subtexto 1.5.0
+
+Estado de la entrega anterior: **completada y publicada en Subtexto 1.5.0.**
 
 [Descargar la versión 1.5.0](https://github.com/lvcas21/Subtexto/releases/tag/v1.5.0).
 Las implementaciones se integraron en las PR #13, #14 y #16–#24, con cuatro checks
