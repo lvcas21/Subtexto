@@ -1,12 +1,13 @@
 # Roadmap de Subtexto
 
-Estado: **D1, C1, D2, P1, P2, T1, F1, F2 y U0 completados. U1 en revisión; U2 en implementación.**
+Estado: **D1, C1, D2, P1, P2, T1, F1, F2 y U0 completados. U2 en PR #23; Q1 en implementación.**
 
 D1 está completado mediante la PR #13. U0 está resuelto con GitHub Releases.
 C1 se integró en la PR #14, D2 en #16, P1 en #17, P2 en #18, T1 en #19 y F1 en #20.
 F2 se integró en #21 y prioriza estilos sobrios y legibles, según la preferencia
-confirmada. U1 está en PR #22 y U2 aporta los controles de actualización. Q1 validará
-el instalador y la actualización real antes de dar por terminada la entrega.
+confirmada. U1 se integró en PR #22 y mantiene pendiente su aceptación de instalador
+y actualización real dentro de Q1. U2 está en PR #23. Q1 prepara la versión 1.5.0,
+su migración desde 1.4 y una actualización NSIS firmada en un runner descartable.
 Los merges a main no crean releases.
 
 Fecha: 27 de diciembre de 2026, America/Santiago.
@@ -60,7 +61,7 @@ Dependencias: ninguna. Configuración autorizada por el propietario. [Issue #12]
 
 ## C1 — Retirar el código antiguo y ordenar los recursos
 
-Estado actual: en revisión en la [PR #14](https://github.com/lvcas21/Subtexto/pull/14). Interfaz en `ui/`, runtime en `resources/runtime/`, backend Node/Electron retirado. La distribución Electron local se archiva en `.tools/legacy-electron`, ignorada por Git.
+Estado actual: integrado en la [PR #14](https://github.com/lvcas21/Subtexto/pull/14). Interfaz en `ui/`, runtime en `resources/runtime/`, backend Node/Electron retirado. La distribución Electron local se archiva en `.tools/legacy-electron`, ignorada por Git.
 
 Dependencias: ninguna. Prioridad: alta.
 

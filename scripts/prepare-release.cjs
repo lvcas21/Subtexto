@@ -20,9 +20,12 @@ function prepare(version,directory){
   const signature=fs.readFileSync(executable+'.sig','utf8').trim();
   if(!signature)throw Error('The official Tauri signature is missing.');
   const bytes=fs.readFileSync(executable);
-  const manifest={version,notes:'Consulta las notas completas en GitHub Releases.',pub_date:new Date().toISOString(),platforms:{'windows-x86_64':{signature,url:'https://github.com/lvcas21/Subtexto/releases/download/v'+version+'/'+name}}};
+  const notesPath=path.join(root,'RELEASE_NOTES.md');
+  const notes=fs.existsSync(notesPath)?fs.readFileSync(notesPath,'utf8'):'Consulta las notas completas en GitHub Releases.';
+  const manifest={version,notes,pub_date:new Date().toISOString(),platforms:{'windows-x86_64':{signature,url:'https://github.com/lvcas21/Subtexto/releases/download/v'+version+'/'+name}}};
   fs.writeFileSync(path.join(directory,'latest.json'),JSON.stringify(manifest,null,2)+'\n');
   const artifacts=[name,name+'.sig','latest.json'];
+  if(fs.existsSync(path.join(directory,'validation-report.json')))artifacts.push('validation-report.json');
   const checksums=artifacts.map(file=>crypto.createHash('sha256').update(file===name?bytes:fs.readFileSync(path.join(directory,file))).digest('hex')+'  '+file).join('\n')+'\n';
   fs.writeFileSync(path.join(directory,'SHA256SUMS.txt'),checksums);
   return artifacts.concat('SHA256SUMS.txt').map(file=>path.join(directory,file));

@@ -6,6 +6,17 @@ import os from 'node:os';
 import {createHash} from 'node:crypto';
 import release from '../scripts/prepare-release.cjs';
 import pkg from '../package.json' with {type:'json'};
+import config from '../src-tauri/tauri.conf.json' with {type:'json'};
+
+test('production updater retains its fixed HTTPS channel, signed version and narrow permissions',()=>{
+  assert.deepEqual(config.plugins.updater.endpoints,['https://github.com/lvcas21/Subtexto/releases/latest/download/latest.json']);
+  assert.equal(config.plugins.updater.requireSignedVersion,true);
+  assert(!config.plugins.updater.dangerousInsecureTransportProtocol);
+  assert.equal(config.plugins.updater.pubkey,fs.readFileSync(new URL('../src-tauri/updater.pub',import.meta.url),'utf8').trim());
+  const capability=JSON.parse(fs.readFileSync(new URL('../src-tauri/capabilities/updates.json',import.meta.url),'utf8'));
+  assert.deepEqual(capability.windows,['main']);assert.deepEqual(capability.remote.urls,['http://127.0.0.1:41631/*']);
+  assert.deepEqual(capability.permissions.sort(),['allow-update-status','allow-check-updates','allow-download-update','allow-cancel-update','allow-install-update'].sort());
+});
 
 test('stable feed excludes prereleases and mismatched application tags',()=>{
   for(const version of ['1.5.0-rc.1','01.5.0','v1.5.0','1.5','../1.5.0'])assert.throws(()=>release.stableVersion(version));

@@ -75,36 +75,36 @@ agrupaciÃ³n/restauraciÃ³n de versiones de medios.
 
 ## Biblioteca de proyectos (P2)
 
-Proyectos permite crear un proyecto vacío, adjuntar un video, abrir, renombrar,
+Proyectos permite crear un proyecto vacÃ­o, adjuntar un video, abrir, renombrar,
 duplicar, archivar y mover a una papelera recuperable. Duplicar copia los medios:
 los cambios del original no afectan a la copia. La copia comienza con el estado
 actual; el historial de versiones permanece en el proyecto original.
 
-Reemplazar video requiere confirmación y vacía los subtítulos. El medio anterior
-queda conservado como original. Revincular está disponible cuando falta el archivo
-administrado; exige la misma duración (tolerancia de 100 ms) y conserva texto y estilo.
+Reemplazar video requiere confirmaciÃ³n y vacÃ­a los subtÃ­tulos. El medio anterior
+queda conservado como original. Revincular estÃ¡ disponible cuando falta el archivo
+administrado; exige la misma duraciÃ³n (tolerancia de 100 ms) y conserva texto y estilo.
 Archivar y enviar a la papelera son cambios de estado, nunca borrados de videos.
 Los proyectos archivados o eliminados deben restaurarse antes de editarlos.
 
-GET /api/library devuelve resúmenes, disponibilidad y procesos activos por proyecto.
-POST /api/library crea un proyecto vacío. PATCH /api/library/{id} exige revisión y
-generación esperadas; POST /api/library/{id}/duplicate crea una copia independiente.
-La importación admite projectId, revision y mode para reemplazar o revincular medios.
+GET /api/library devuelve resÃºmenes, disponibilidad y procesos activos por proyecto.
+POST /api/library crea un proyecto vacÃ­o. PATCH /api/library/{id} exige revisiÃ³n y
+generaciÃ³n esperadas; POST /api/library/{id}/duplicate crea una copia independiente.
+La importaciÃ³n admite projectId, revision y mode para reemplazar o revincular medios.
 
-Puede abrirse otro proyecto durante una transcripción. El resultado se guarda en
-su proyecto de origen si sus subtítulos y video siguen siendo los mismos. Ante un
+Puede abrirse otro proyecto durante una transcripciÃ³n. El resultado se guarda en
+su proyecto de origen si sus subtÃ­tulos y video siguen siendo los mismos. Ante un
 conflicto, se conserva un resultado pendiente en el navegador y se ofrece aplicarlo
-al reabrir. Los cortes y exportaciones mantienen sus diálogos de progreso hasta
+al reabrir. Los cortes y exportaciones mantienen sus diÃ¡logos de progreso hasta
 terminar; sus operaciones incompatibles se bloquean sobre el mismo proyecto.
 
-## Ventana de subtítulos (T1)
+## Ventana de subtÃ­tulos (T1)
 
-Los bordes y los campos numéricos recortan únicamente la ventana visible. Los tiempos
+Los bordes y los campos numÃ©ricos recortan Ãºnicamente la ventana visible. Los tiempos
 reconocidos de palabras se conservan aunque queden fuera de ella, para poder extender
-el borde de nuevo. Mover el bloque completo traslada también sus palabras. Las palabras
-manuales continúan usando tiempos aproximados dentro de la ventana actual.
+el borde de nuevo. Mover el bloque completo traslada tambiÃ©n sus palabras. Las palabras
+manuales continÃºan usando tiempos aproximados dentro de la ventana actual.
 
-Los tiradores admiten puntero y flechas de teclado (un fotograma, Mayús: 100 ms).
-El mínimo es 50 ms o un fotograma si es mayor. Cada gesto genera una sola entrada de
+Los tiradores admiten puntero y flechas de teclado (un fotograma, MayÃºs: 100 ms).
+El mÃ­nimo es 50 ms o un fotograma si es mayor. Cada gesto genera una sola entrada de
 deshacer y cancelar el puntero restaura los tiempos anteriores. Las exportaciones SRT
 por palabra y MP4 limitan cada palabra a la ventana; el resaltado conserva el reloj de voz.

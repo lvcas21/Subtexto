@@ -10,7 +10,7 @@ const digest=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).dig
 async function prepare(){
   if(process.platform!=='win32')throw Error('The release runtime targets Windows x64.');
   const runtime=path.join(root,'resources/runtime');
-  if(manifest.files.every(item=>fs.existsSync(path.join(runtime,item.file))&&digest(path.join(runtime,item.file))===item.sha256)){
+  if(!process.argv.includes('--ensure-base-installer')&&manifest.files.every(item=>fs.existsSync(path.join(runtime,item.file))&&digest(path.join(runtime,item.file))===item.sha256)){
     console.log('Runtime verified against the pinned manifest.');return;
   }
   const cache=path.join(root,'.tools','release-runtime');fs.mkdirSync(cache,{recursive:true});

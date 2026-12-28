@@ -37,7 +37,8 @@ aceptar actualizaciones futuras.
 
 ## Preparación de releases
 
-El workflow manual **Signed Windows release candidate** solo funciona desde `main`.
+El workflow manual **Signed Windows release candidate** permite validar ramas del
+repositorio; únicamente desde `main` puede crear el borrador de release.
 Exige una etiqueta estable que coincida con todas las versiones del proyecto y
 rechaza etiquetas ya existentes. Ejecuta pruebas, prepara el runtime verificado,
 compila y firma el NSIS, y crea un **borrador** con EXE, `.sig`, `latest.json` y
@@ -48,7 +49,7 @@ v1.4.0. Verifica el SHA-256 del instalador base y de cada archivo antes de copia
 el manifiesto está en `resources/runtime/manifest.json`. Usa 7-Zip del runner para
 extraerlos sin ejecutar ni instalar la versión antigua.
 
-Antes de publicar el borrador se deben comprobar el instalador y una actualización
+Antes de crear el borrador el workflow ejecuta una instalación y una actualización
 real. La versión 1.4.0 carece de actualizador: la primera versión que lo incorpore
 requiere instalación manual; las siguientes podrán actualizarse desde la app.
 
@@ -63,6 +64,22 @@ que el editor continúa guardando. Ese aislamiento solo existe en compilaciones 
 depuración; las instalaciones mantienen sus rutas y perfiles anteriores.
 
 Estas pruebas no sustituyen una actualización de instalador real, pendiente en Q1.
+
+La validación de instalador instala v1.4.0 en un runner descartable, guarda un
+borrador anterior y lo migra con el NSIS nuevo. Comprueba Whisper/modelo y FFmpeg
+desde la carpeta instalada. Después utiliza un cliente de depuración con versión
+1.4.99 para probar el primer actualizador, ya que v1.4.0 no lo tenía: descarga
+interrumpida, archivo alterado, paquete correcto, instalación NSIS y reinicio.
+El cliente de prueba usa un servidor loopback y exige la misma firma y versión
+firmada. La excepción loopback requiere compilación de depuración, indicador de
+GitHub Actions y origen explícito; no existe en los binarios de release. La prueba
+comprueba además que la aplicación instalada deja de usar ese canal de prueba.
+
+`scripts/test-installed-update.cjs` se niega a instalar fuera de un runner de
+Windows Actions descartable. Conserva `validation-report.json` con commit,
+versión, hash del instalador y comprobaciones superadas; ese informe acompaña el
+borrador. Las validaciones desde ramas retienen artefactos de QA durante siete
+días y nunca crean releases. La entrega a usuarios sigue siendo GitHub Releases.
 
 ## Controles del editor (U2)
 
