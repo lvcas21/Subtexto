@@ -1,8 +1,10 @@
 # Roadmap de Subtexto
 
-Plan activo: [próxima versión — precisión, navegación y marca](docs/ROADMAP-NEXT.md),
+Plan activo: [Version 1.6 — precisión, navegación y marca](docs/ROADMAP-NEXT.md),
 [issue #26](https://github.com/lvcas21/Subtexto/issues/26). Prioridad 1: precisión
 del texto reconocido y sincronización. Plan registrado; funcionalidades pendientes.
+[Project Version 1.6](https://github.com/users/lvcas21/projects/2). El primer Project
+conserva la entrega anterior descrita a continuación.
 
 ## Entrega anterior: Subtexto 1.5.0
 

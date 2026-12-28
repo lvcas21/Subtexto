@@ -1,12 +1,15 @@
-# Próxima versión de Subtexto
+# Version 1.6 de Subtexto
 
 Plan registrado el 27 de diciembre de 2026. Base: **1.5.0**.
-Número de versión y fecha por definir. Registrar este plan no publica un release
+Versión objetivo: **1.6**; fecha por definir. Registrar este plan no publica un release
 ni inicia la implementación de las funcionalidades.
 
 [Seguimiento principal #26](https://github.com/lvcas21/Subtexto/issues/26) ·
-[Kanban](https://github.com/users/lvcas21/projects/1/views/3) ·
-[Orden de trabajo](https://github.com/users/lvcas21/projects/1/views/4)
+[Kanban](https://github.com/users/lvcas21/projects/2/views/2) ·
+[Orden de trabajo](https://github.com/users/lvcas21/projects/2/views/1)
+
+Project privado dedicado: **Version 1.6**. El primer Project conserva el roadmap
+anterior, sus vistas y sus tarjetas; las tareas #26–#32 pertenecen al nuevo Project.
 
 ## Prioridades y orden propuesto
 
