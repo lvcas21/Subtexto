@@ -1,6 +1,14 @@
 # Roadmap de Subtexto
 
-Estado: **Roadmap completado y entregado en Subtexto 1.5.0.**
+Plan activo: [Version 1.6 — precisión, navegación y marca](docs/ROADMAP-NEXT.md),
+[issue #26](https://github.com/lvcas21/Subtexto/issues/26). Prioridad 1: precisión
+del texto reconocido y sincronización. Plan registrado; funcionalidades pendientes.
+[Project Version 1.6](https://github.com/users/lvcas21/projects/2). El primer Project
+conserva la entrega anterior descrita a continuación.
+
+## Entrega anterior: Subtexto 1.5.0
+
+Estado de la entrega anterior: **completada y publicada en Subtexto 1.5.0.**
 
 [Descargar la versión 1.5.0](https://github.com/lvcas21/Subtexto/releases/tag/v1.5.0).
 Las implementaciones se integraron en las PR #13, #14 y #16–#24, con cuatro checks
@@ -210,7 +218,7 @@ Límite recomendado: una tarea de implementación en curso por responsable. Para
 
 Acceso verificado y tablero creado: [**Subtexto — Roadmap: Kanban**](https://github.com/users/lvcas21/projects/1/views/3).
 
-- Project **privado**, vinculado a `lvcas21/Subtexto`.
+- Project vinculado a `lvcas21/Subtexto`, inicialmente privado y actualmente **público**.
 - Vista Board con columnas según el campo Status: Por definir / bloqueado, Backlog, En curso, En revisión y Hecho.
 - Doce tarjetas: el issue principal y sus once subtareas, incluida D1. D1 y U0 completados. C1 en curso o revisión según su PR.
 - Las funciones de la aplicación no se han comenzado ni marcado como hechas. No se guardan tokens en el repositorio.
@@ -220,7 +228,7 @@ Acceso verificado y tablero creado: [**Subtexto — Roadmap: Kanban**](https://g
 - Confirmado por el usuario: varios proyectos independientes, **un video por proyecto**.
 - Confirmado: GitHub Releases como canal de distribución para clientes.
 - Pendiente para implementación: aprobación visual de la selección de fuentes y diseños, usando muestras comparables.
-- Completado: acceso a GitHub Projects, tablero privado y tarjetas con sus estados iniciales.
+- Completado: acceso a GitHub Projects, tablero y tarjetas con sus estados iniciales. El tablero es actualmente público.
 - [Actualizador oficial de Tauri: firmas, endpoints y artefactos](https://v2.tauri.app/plugin/updater/).
 - [GitHub Projects: API y permisos](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/using-the-api-to-manage-projects).
 - [Bebas Neue: metadatos y licencia de la familia](https://github.com/google/fonts/blob/main/ofl/bebasneue/METADATA.pb).
@@ -244,4 +252,4 @@ Acceso verificado y tablero creado: [**Subtexto — Roadmap: Kanban**](https://g
 | U2 — Aviso e instalación | [#10](https://github.com/lvcas21/Subtexto/issues/10) | Backlog |
 | Q1 — Integración y entrega | [#11](https://github.com/lvcas21/Subtexto/issues/11) | Backlog |
 
-Los estados iniciales de esta tabla están reflejados en el [tablero privado](https://github.com/users/lvcas21/projects/1/views/3). C1 está autorizado. El tablero contiene el estado actualizado.
+Los estados iniciales de esta tabla están reflejados en el [tablero de la versión 1.5, actualmente público](https://github.com/users/lvcas21/projects/1/views/3). El tablero contiene el estado actualizado de esa entrega.
