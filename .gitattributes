@@ -11,3 +11,7 @@
 *.webp binary
 *.mp4 binary
 *.woff2 binary
+*.ttf binary
+# Signature fixtures must retain identical bytes on Windows and Linux.
+src-tauri/tests/fixtures/update-package.txt -text
+src-tauri/tests/fixtures/update-package.txt.sig text eol=lf

@@ -1,0 +1,8 @@
+{
+  "identifier": "local-editor-updates",
+  "description": "Only the local main editor may use the fixed signed release channel.",
+  "windows": ["main"],
+  "local": false,
+  "remote": {"urls": ["http://127.0.0.1:41631/*"]},
+  "permissions": ["allow-update-status", "allow-check-updates", "allow-download-update", "allow-cancel-update", "allow-install-update"]
+}

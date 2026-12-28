@@ -34,10 +34,12 @@ No mantenemos una rama pre-prod permanente.
 
 ## Límites actuales de la automatización
 
-CI comprueba formato, Clippy, tests Rust y JavaScript, compilación Windows y
-regresiones reales de navegador/FFmpeg. No publica releases. El instalador y la
-transcripción Whisper siguen siendo comprobaciones previas a la entrega.
+CI comprueba formato, Clippy, tests Rust y JavaScript, compilación Windows,
+regresiones de navegador/FFmpeg y el puente nativo de Tauri/WebView2. Los pushes y
+PRs no publican releases. El workflow manual de candidato firmado crea solamente
+un borrador con sus artefactos, después de validar fuentes, medios y Whisper.
 
-Cuando se implemente el actualizador, los releases estables incluirán también el
-manifiesto y las firmas. Las prereleases quedarán fuera del canal estable.
-Las claves privadas de publicación se custodian fuera del repositorio.
+Los releases preparados con ese workflow incluyen manifiesto, firma vinculada a
+la versión y checksums. Las prereleases quedan fuera del canal estable. Consulta
+[firma, custodia y pruebas del actualizador](docs/UPDATES.md). Publicar el borrador
+requiere verificar el instalador y la actualización real contemplada en Q1.

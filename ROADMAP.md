@@ -1,11 +1,11 @@
 # Roadmap de Subtexto
 
-Estado: **D1, C1, D2, P1, P2, T1, F1 y U0 completados. F2 en revisión.**
+Estado: **D1, C1, D2, P1, P2, T1, F1, F2 y U0 completados. U1 en implementación.**
 
 D1 está completado mediante la PR #13. U0 está resuelto con GitHub Releases.
 C1 se integró en la PR #14, D2 en #16, P1 en #17, P2 en #18, T1 en #19 y F1 en #20.
-F2 prioriza estilos sobrios y legibles, según la preferencia confirmada. Después:
-U1, U2 y Q1. Los merges a main no crean releases.
+F2 se integró en #21 y prioriza estilos sobrios y legibles, según la preferencia
+confirmada. Sigue U1, después U2 y Q1. Los merges a main no crean releases.
 
 Fecha: 27 de diciembre de 2026, America/Santiago.
 

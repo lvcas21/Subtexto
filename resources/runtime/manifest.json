@@ -1,0 +1,24 @@
+{
+  "source": {
+    "url": "https://github.com/lvcas21/Subtexto/releases/download/v1.4.0/Subtexto_1.4.0_x64-setup.exe",
+    "sha256": "c41e4367fd3740726ed82e8b008ae9bcaf4db0881eaf0e3c36c59bda29524cc9"
+  },
+  "files": [
+    {
+      "file": "win32-x64/ffmpeg.exe",
+      "sha256": "5af82a0d4fe2b9eae211b967332ea97edfc51c6b328ca35b827e73eac560dc0d"
+    },
+    {
+      "file": "win32-x64/ffprobe.exe",
+      "sha256": "192a1d6899059765ac8c39764fc3148d4e6049955956dc2029f81f4bd6a8972d"
+    },
+    {
+      "file": "win32-x64/whisper-cli.exe",
+      "sha256": "20134d1aa17bc1f4762b9a2e41b57b631d8302064483836679ca204a27c00876"
+    },
+    {
+      "file": "models/ggml-base-q5_1.bin",
+      "sha256": "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"
+    }
+  ]
+}

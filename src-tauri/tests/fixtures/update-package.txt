@@ -1,0 +1,2 @@
+Subtexto updater functional test package, version 1.5.0.
+This fixture is data and is never installed or executed.

@@ -1,0 +1,94 @@
+name: Signed Windows release candidate
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable version tag matching the reviewed application versions
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.repository == 'lvcas21/Subtexto'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Validate release identity and refuse replacing an existing tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/prepare-release.cjs $env:RELEASE_TAG --validate-only --check-github
+      - name: Prepare Rust
+        run: |
+          rustup toolchain install stable --no-self-update --profile minimal --component rustfmt --component clippy
+          rustup default stable
+      - name: Install test and bundle tools
+        run: |
+          npm ci --ignore-scripts
+          npm install --prefix .tools/tauri-cli --ignore-scripts --save-exact @tauri-apps/cli@2.13.1
+          npx playwright install chrome
+      - name: Prepare the verified release runtime
+        run: node scripts/prepare-runtime.cjs
+      - name: Validate source and application behavior
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --workspace --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/*.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build -p subtexto-core --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/test-editor.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/test-silence.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/test-projects.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/smoke.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build the reviewed desktop application
+        run: cargo build --release -p subtexto-desktop --locked
+      - name: Generate licenses for the bundled MSVC target
+        env:
+          SUBTEXTO_RUST_TARGET: x86_64-pc-windows-msvc
+        run: node scripts/licenses.cjs
+      - name: Bundle and sign the Windows installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/tauri.cjs bundle --bundles nsis --ci
+      - name: Prepare the public feed and checksums
+        run: node scripts/prepare-release.cjs $env:RELEASE_TAG
+      - name: Create a draft for installer validation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $bundle = 'target/release/bundle/nsis'
+          $version = $env:RELEASE_TAG.Substring(1)
+          $installer = "$bundle/Subtexto_${version}_x64-setup.exe"
+          gh release create $env:RELEASE_TAG --target $env:GITHUB_SHA --draft --generate-notes $installer "$installer.sig" "$bundle/latest.json" "$bundle/SHA256SUMS.txt"
+      - name: Upload failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-validation-failure
+          path: test-output/
+          if-no-files-found: ignore
+          retention-days: 7
