@@ -5,10 +5,11 @@ Versión objetivo: **1.6**; fecha por definir. Registrar este plan no publica un
 ni inicia la implementación de las funcionalidades.
 
 [Seguimiento principal #26](https://github.com/lvcas21/Subtexto/issues/26) ·
+[Milestone 1.6.0](https://github.com/lvcas21/Subtexto/milestone/1) ·
 [Kanban](https://github.com/users/lvcas21/projects/2/views/2) ·
 [Orden de trabajo](https://github.com/users/lvcas21/projects/2/views/1)
 
-Project privado dedicado: **Version 1.6**. El primer Project conserva el roadmap
+Project público dedicado: **Subtexto — Version 1.6**. El primer Project conserva el roadmap
 anterior, sus vistas y sus tarjetas; las tareas #26–#32 pertenecen al nuevo Project.
 
 ## Prioridades y orden propuesto
