@@ -18,6 +18,13 @@ etiqueta de Git y a un commit concreto.
 6. Publicar instalador validado, notas y checksum en un release del commit probado.
    Una reconstrucción diferente requiere volver a verificar el binario resultante.
 
+Si el commit validado y el de integración por squash tienen el mismo árbol de Git,
+se puede reutilizar el instalador exacto de la ejecución aprobada. Verificar el
+digest del artefacto de Actions y sus SHA256SUMS, conservar validation-report.json
+y registrar ambos commits y el árbol idéntico en release-provenance.json. La etiqueta
+apunta al commit integrado. No es necesario reconstruir únicamente por el squash;
+un binario reconstruido sí requiere validar de nuevo ese binario.
+
 Las correcciones compatibles pueden publicarse como 1.5.1 y las funciones nuevas
 compatibles como 1.6.0. Los cambios incompatibles requieren evaluar una versión mayor.
 Estos números son ejemplos y no comprometen versiones concretas para el roadmap.

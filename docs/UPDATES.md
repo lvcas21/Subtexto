@@ -63,7 +63,7 @@ aislados, comprueba el puente y sus permisos, rechaza instalar sin paquete y ver
 que el editor continúa guardando. Ese aislamiento solo existe en compilaciones de
 depuración; las instalaciones mantienen sus rutas y perfiles anteriores.
 
-Estas pruebas no sustituyen una actualización de instalador real, pendiente en Q1.
+Estas pruebas se complementan con la actualización de instalador real de Q1.
 
 La validación de instalador instala v1.4.0 en un runner descartable, guarda un
 borrador anterior y lo migra con el NSIS nuevo. Comprueba Whisper/modelo y FFmpeg
@@ -80,6 +80,13 @@ Windows Actions descartable. Conserva `validation-report.json` con commit,
 versión, hash del instalador y comprobaciones superadas; ese informe acompaña el
 borrador. Las validaciones desde ramas retienen artefactos de QA durante siete
 días y nunca crean releases. La entrega a usuarios sigue siendo GitHub Releases.
+
+La validación de 1.5.0 pasó en
+[Actions 52200777752](https://github.com/lvcas21/Subtexto/actions/runs/52200777752).
+El [release público](https://github.com/lvcas21/Subtexto/releases/tag/v1.5.0)
+conserva ese mismo instalador, verificado por digest y checksums. Su informe y
+procedencia enlazan el commit probado con el de integración, cuyos árboles de
+código son idénticos. No se sustituyó el instalador aprobado por una reconstrucción.
 
 ## Controles del editor (U2)
 

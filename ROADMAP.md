@@ -1,14 +1,18 @@
 # Roadmap de Subtexto
 
-Estado: **D1, C1, D2, P1, P2, T1, F1, F2 y U0 completados. U2 en PR #23; Q1 en implementación.**
+Estado: **Roadmap completado y entregado en Subtexto 1.5.0.**
 
-D1 está completado mediante la PR #13. U0 está resuelto con GitHub Releases.
-C1 se integró en la PR #14, D2 en #16, P1 en #17, P2 en #18, T1 en #19 y F1 en #20.
-F2 se integró en #21 y prioriza estilos sobrios y legibles, según la preferencia
-confirmada. U1 se integró en PR #22 y mantiene pendiente su aceptación de instalador
-y actualización real dentro de Q1. U2 está en PR #23. Q1 prepara la versión 1.5.0,
-su migración desde 1.4 y una actualización NSIS firmada en un runner descartable.
-Los merges a main no crean releases.
+[Descargar la versión 1.5.0](https://github.com/lvcas21/Subtexto/releases/tag/v1.5.0).
+Las implementaciones se integraron en las PR #13, #14 y #16–#24, con cuatro checks
+obligatorios antes de cada squash. Las fuentes y diseños priorizan lectura sobria,
+según la preferencia confirmada. Los merges a main no publican releases.
+
+La [validación de instalador y actualización real](https://github.com/lvcas21/Subtexto/actions/runs/52200777752)
+probó migración desde 1.4, recursos instalados de Whisper/FFmpeg, rechazo de descarga
+interrumpida y archivo alterado, instalación NSIS, reinicio y conservación de datos.
+El release reutiliza el instalador exacto aprobado: el commit probado y el de
+integración tienen el mismo árbol de código. Incluye informe, procedencia, firmas
+y checksums. La versión 1.4 requiere esta primera instalación manual del EXE.
 
 Fecha: 27 de diciembre de 2026, America/Santiago.
 
@@ -77,7 +81,7 @@ Dependencias: ninguna. Prioridad: alta.
 
 ## P1 — Guardado y migración de proyectos en Rust
 
-Implementación autorizada en la rama feat/3-persistent-projects. Documentación de
+Completado en PR #17. Documentación de
 formatos, migración y recuperación en [docs/PROJECTS.md](docs/PROJECTS.md).
 
 Dependencias: C1. Prioridad: alta.
