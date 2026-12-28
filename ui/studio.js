@@ -3,6 +3,7 @@ import { nextKeptTime } from './silence-model.js';
 import { ProjectSaver } from './project-save.js';
 import { setupLibrary } from './project-library.js';
 import { setupFontPicker, DESIGNS } from './font-picker.js';
+import { setupUpdates } from './updates.js';
 
 const icons = {
   folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -58,7 +59,7 @@ for (const [id,font] of Object.entries(FONTS).reverse()) {
 const stateKey = 'subtexto-project-v1';
 const history = { past: [], future: [] };
 const state = {
-  project: null, name: '', captions: [], style: { ...defaultStyle }, selected: null,
+  project: null, name: '', captions: [], style: { ...defaultStyle }, selected: null, updating:false,
   current: 0, showCaptions: true, language: 'es', zoom: 1, importing: false, generating: null, exporting: null, silencing: null,
 };
 const silence = { analysisId: null, plan: null, projectId: null };
@@ -141,7 +142,7 @@ const saver = new ProjectSaver({
 });
 
 function save() {
-  if (state.project) saver.enqueue(editorSnapshot());
+  if (state.project && !state.updating) saver.enqueue(editorSnapshot());
 }
 
 window.addEventListener('beforeunload', event => {
@@ -152,7 +153,7 @@ window.addEventListener('beforeunload', event => {
 });
 
 function renderButtons() {
-  const working = !state.project || state.project.empty || state.importing;
+  const working = !state.project || state.project.empty || state.importing || state.updating;
   const processing = Boolean(state.generating || state.exporting || state.silencing);
   $('generate').disabled = working || processing || !state.project.hasAudio;
   $('generate').title = state.project && !state.project.hasAudio ? 'El video no tiene audio' : '';
@@ -953,7 +954,7 @@ function upload(file, progress, target) {
 
 let importTarget = null;
 async function importVideo(file) {
-  if (!file || state.importing || state.exporting || state.silencing) return;
+  if (!file || state.importing || state.exporting || state.silencing || state.updating) return;
   if (!file.size || file.size > 2_000_000_000) {
     notify('Selecciona un video de hasta 2 GB.', true);
     return;
@@ -1429,6 +1430,12 @@ setupLibrary({
   busy:id => transcriptionTasks.has(id) || (id === state.project?.projectId && Boolean(state.exporting || state.silencing)),
   notify,
   fallback:async () => { await loadProject(await json('/api/projects/demo')); },
+});
+
+setupUpdates({
+  canInstall:() => ({allowed:Boolean(state.project)&&!state.importing&&!state.generating&&!state.exporting&&!state.silencing&&!transcriptionTasks.size,message:'Espera a que terminen las importaciones, transcripciones, cortes o exportaciones de tus proyectos.'}),
+  flush:async () => {video.pause();save();await saver.flush();},
+  lockEditor:locked => {state.updating=locked;$('workspace').inert=locked;document.querySelector('.topbar').inert=locked;$('update-banner').inert=locked;renderButtons();},
 });
 
 async function start() {

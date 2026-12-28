@@ -30,6 +30,12 @@ de lectura. Los diseños Compacto, Lectura con fondo, Editorial y Lectura limpia
 ajustan familia, tamaño y fondo sin cambiar el modo de aparición, la posición,
 el texto ni los tiempos. Consulta [fuentes y licencias](docs/FONTS.md).
 
+En el escritorio Windows, **Revisar actualizaciones** consulta GitHub Releases.
+La barra superior avisa si hay una versión nueva. Puedes descargarla, cancelar o
+reintentar, e instalarla tras guardar y confirmar el reinicio. La versión 1.4.0
+necesita una primera instalación manual para incorporar este actualizador.
+Consulta [actualizaciones firmadas](docs/UPDATES.md).
+
 Las nuevas transcripciones guardan los tiempos de cada palabra de Whisper, incluidas sus pausas. En texto manual, texto corregido o transcripciones anteriores se distribuyen tiempos aproximados y se muestra un aviso. Volver a generar obtiene tiempos nuevos de la voz. Al mover o cambiar la duración de una frase se reajustan sus tiempos de palabras.
 
 El **MP4** conserva posición, fuente y resaltado. El **SRT** conserva texto y tiempos; en modo palabra a palabra exporta una entrada por palabra. SRT no incluye posición, tipografía ni resaltado.

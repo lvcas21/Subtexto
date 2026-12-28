@@ -113,6 +113,8 @@ jobs:
         run: node scripts/test-silence.cjs
       - name: Test durable projects and browser draft migration
         run: node scripts/test-projects.cjs
+      - name: Test update interface and save-safe installation
+        run: node scripts/test-updates.cjs
       - name: Upload failure evidence
         if: failure()
         uses: actions/upload-artifact@v4

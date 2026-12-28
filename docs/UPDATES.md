@@ -63,3 +63,23 @@ que el editor continúa guardando. Ese aislamiento solo existe en compilaciones 
 depuración; las instalaciones mantienen sus rutas y perfiles anteriores.
 
 Estas pruebas no sustituyen una actualización de instalador real, pendiente en Q1.
+
+## Controles del editor (U2)
+
+El botón Revisar actualizaciones abre el estado y comprueba el canal. El escritorio
+también revisa al arrancar y cada cuatro horas mientras esté visible. Una versión
+nueva muestra una barra superior; Más tarde oculta esa versión hasta revisar de
+nuevo. No se descargan ni instalan actualizaciones automáticamente.
+
+La descarga muestra bytes y porcentaje si se conoce el total, permite cancelación
+y reintento. La instalación se habilita al verificar el paquete y terminar todos
+los trabajos, incluso los de otro proyecto. Antes de confirmar el reinicio se
+guardan los cambios; cualquier error impide instalar. Durante la instalación el
+editor bloquea cambios e importaciones. Un fallo al iniciar el instalador lo
+habilita de nuevo. Los errores de comprobación automática no interrumpen el editor.
+
+`npm run test:updates` prueba el flujo de interfaz con un puente simulado y un
+servidor Rust real: aviso automático/manual, notas tratadas como texto, red,
+progreso, cancelación/reintento, tareas activas, fallo de guardado, confirmación y
+fallo del instalador. Las pruebas del plugin y del puente real siguen siendo
+independientes de esa simulación.
