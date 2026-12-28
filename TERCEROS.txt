@@ -1,7 +1,7 @@
 SUBTEXTO
 Componentes y recursos distribuidos con la app
 
-Subtexto 1.4.0: Rust y Tauri 2.13.1
+Subtexto 1.5.0: Rust y Tauri 2.13.1
 El instalador de esta versión no distribuye Node.js ni Electron.
 Tauri: licencias MIT y Apache 2.0.
 https://github.com/tauri-apps/tauri/tree/tauri-v2.13.1
@@ -41,10 +41,10 @@ https://creativecommons.org/licenses/by/4.0/
 
 La imagen ilustrativa del ejemplo se generó para Subtexto.
 
-Fuentes de subt�tulos incluidas (SIL Open Font License 1.1)
+Fuentes de subtítulos incluidas (SIL Open Font License 1.1)
 Anton, Bebas Neue, Barlow Condensed Bold, Poppins Bold, Archivo Black,
 Lilita One, Alfa Slab One y Patua One.
-Archivos originales sin modificar, obtenidos de google/fonts, revisi�n
+Archivos originales sin modificar, obtenidos de google/fonts, revisión
 d50d12f162efc7bde4ce60f64b03949c56c9f317. Cada familia conserva su copyright
 y licencia OFL en licenses/subtitle-fonts/OFL-<familia>.txt.
 Procedencia y SHA-256 por archivo: licenses/subtitle-fonts/catalog.json.

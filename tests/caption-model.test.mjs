@@ -35,6 +35,9 @@ test('trim limits respect video bounds, minimum length and slow frame rates', ()
   assert.deepEqual(trimBounds(input,'end',50,10),{start:1,end:10});
   assert.deepEqual(trimBounds(input,'end',0,10,10),{start:1,end:1.1});
   assert.deepEqual(trimBounds(input,'start',50,10,60),{start:2.95,end:3});
+  assert.deepEqual(trimBounds({start:0,end:0.02},'start',1,10),{start:0,end:0.02});
+  assert.deepEqual(trimBounds({start:9.98,end:10},'end',0,10),{start:9.98,end:10});
+  assert.deepEqual(trimBounds({start:0,end:0.02},'end',0,10),{start:0,end:0.05});
 });
 test('manual words use bounded character-weighted timings, including Unicode', () => {
   const input = { start: 0, end: 3, text: '😀 hola' };

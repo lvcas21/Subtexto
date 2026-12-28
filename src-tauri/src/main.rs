@@ -8,7 +8,6 @@ mod updates;
 fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(updates::Updates::default())
         .invoke_handler(tauri::generate_handler![updates::update_status, updates::check_updates, updates::download_update, updates::cancel_update, updates::install_update])
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
@@ -17,6 +16,7 @@ fn main() {
             }
         }))
         .setup(|app| -> Result<(), Box<dyn Error>> {
+            app.manage(updates::Updates::new(app.package_info().version.to_string()));
             // El editor guarda los cambios por origen en localStorage.
             // Un puerto estable conserva esos datos entre aperturas.
             let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 41631))

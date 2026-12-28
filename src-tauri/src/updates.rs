@@ -24,14 +24,14 @@ pub struct Updates {
     operation: tokio::sync::Mutex<()>,
     pending: Mutex<Pending>,
 }
-impl Default for Updates {
-    fn default() -> Self {
+impl Updates {
+    pub fn new(current_version: String) -> Self {
         Self {
             operation: tokio::sync::Mutex::new(()),
             pending: Mutex::new(Pending {
                 view: View {
                     phase: "idle".into(),
-                    current_version: env!("CARGO_PKG_VERSION").into(),
+                    current_version,
                     version: None,
                     notes: None,
                     downloaded: 0,
@@ -74,6 +74,28 @@ fn release_asset(url: &tauri::Url, version: &str) -> bool {
         && url.path().starts_with(&prefix)
         && url.path().ends_with("_x64-setup.exe")
 }
+fn permitted_asset(url: &tauri::Url, version: &str) -> bool {
+    if release_asset(url, version) {
+        return true;
+    }
+    // The installer QA seed can use only its isolated loopback server. This branch
+    // is absent from release binaries; signature and signed-version checks remain on.
+    #[cfg(debug_assertions)]
+    if std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true") {
+        if let Ok(origin) = std::env::var("SUBTEXTO_UPDATE_TEST_ORIGIN") {
+            if let Ok(origin) = tauri::Url::parse(&origin) {
+                return origin.scheme() == "http"
+                    && origin.host_str() == Some("127.0.0.1")
+                    && origin.port().is_some()
+                    && url.origin() == origin.origin()
+                    && url.path() == format!("/Subtexto_{version}_x64-setup.exe")
+                    && url.query().is_none()
+                    && url.fragment().is_none();
+            }
+        }
+    }
+    false
+}
 #[tauri::command]
 pub fn update_status(window: WebviewWindow, state: State<'_, Updates>) -> Result<View, String> {
     authorize(&window)?;
@@ -107,7 +129,7 @@ pub async fn check_updates(
             .await
             .map_err(|e| format!("No se pudo revisar GitHub Releases: {e}"))?;
         if let Some(update) = &update {
-            if !release_asset(&update.download_url, &update.version) {
+            if !permitted_asset(&update.download_url, &update.version) {
                 return Err(
                     "El release no contiene un instalador Windows x64 del canal autorizado.".into(),
                 );

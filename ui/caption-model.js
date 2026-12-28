@@ -72,6 +72,11 @@ export function visibleWords(caption) {
 
 export function trimBounds(caption, edge, time, duration, frameRate = 30) {
   const minimum = Math.min(duration, Math.max(0.05, 1 / Math.max(1, frameRate)));
+  // Very short legacy cues can have no valid range for one edge. Keep that edge
+  // until the opposite one is extended, instead of returning a negative start.
+  if ((edge === 'start' && caption.end < minimum) || (edge === 'end' && caption.start + minimum > duration)) {
+    return {start:caption.start,end:caption.end};
+  }
   return edge === 'start'
     ? {start:clamp(time,0,caption.end - minimum),end:caption.end}
     : {start:caption.start,end:clamp(time,caption.start + minimum,duration)};

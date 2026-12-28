@@ -13,9 +13,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && github.repository == 'lvcas21/Subtexto'
+    if: github.repository == 'lvcas21/Subtexto'
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     permissions:
       contents: write
     env:
@@ -41,8 +41,10 @@ jobs:
           npm ci --ignore-scripts
           npm install --prefix .tools/tauri-cli --ignore-scripts --save-exact @tauri-apps/cli@2.13.1
           npx playwright install chrome
+      - name: Prepare WebView2 for installer validation
+        run: ./scripts/prepare-webview-ci.ps1
       - name: Prepare the verified release runtime
-        run: node scripts/prepare-runtime.cjs
+        run: node scripts/prepare-runtime.cjs --ensure-base-installer
       - name: Validate source and application behavior
         run: |
           cargo fmt --all -- --check
@@ -78,14 +80,40 @@ jobs:
         run: node scripts/tauri.cjs bundle --bundles nsis --ci
       - name: Prepare the public feed and checksums
         run: node scripts/prepare-release.cjs $env:RELEASE_TAG
+      - name: Build an older-version debug client for the first signed upgrade
+        run: |
+          New-Item -ItemType Directory -Force -Path .tools/installer-validation/seed | Out-Null
+          @'
+          {"version":"1.4.99","plugins":{"updater":{"endpoints":["http://127.0.0.1:61381/latest.json"],"dangerousInsecureTransportProtocol":true}}}
+          '@ | Set-Content -LiteralPath .tools/installer-validation/client-config.json
+          $clientConfig = (Resolve-Path -LiteralPath .tools/installer-validation/client-config.json).Path
+          node scripts/tauri.cjs build --debug --no-bundle --config $clientConfig --ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath target/debug/subtexto-desktop.exe -Destination .tools/installer-validation/seed/subtexto-desktop.exe
+      - name: Validate installed migration, resources and real signed update
+        run: node scripts/test-installed-update.cjs
+      - name: Attach the installer validation report to checksums
+        run: node scripts/prepare-release.cjs $env:RELEASE_TAG
+      - name: Retain the exact validated installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: subtexto-validated-candidate
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/*.sig
+            target/release/bundle/nsis/latest.json
+            target/release/bundle/nsis/SHA256SUMS.txt
+            target/release/bundle/nsis/validation-report.json
+          retention-days: 7
       - name: Create a draft for installer validation
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $bundle = 'target/release/bundle/nsis'
           $version = $env:RELEASE_TAG.Substring(1)
           $installer = "$bundle/Subtexto_${version}_x64-setup.exe"
-          gh release create $env:RELEASE_TAG --target $env:GITHUB_SHA --draft --generate-notes $installer "$installer.sig" "$bundle/latest.json" "$bundle/SHA256SUMS.txt"
+          gh release create $env:RELEASE_TAG --target $env:GITHUB_SHA --draft --notes-file RELEASE_NOTES.md $installer "$installer.sig" "$bundle/latest.json" "$bundle/SHA256SUMS.txt" "$bundle/validation-report.json"
       - name: Upload failure evidence
         if: failure()
         uses: actions/upload-artifact@v4
