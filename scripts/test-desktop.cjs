@@ -9,13 +9,17 @@ async function free(port){return new Promise((resolve,reject)=>{const socket=net
 async function main(){
   assert.equal(process.platform,'win32','This test exercises Windows WebView2.');
   await free(41631);await free(9281);
-  child=spawn(path.join(root,'target/debug/subtexto-desktop.exe'),[],{cwd:root,windowsHide:true,env:{...process.env,SUBTEXTO_DATA:output,SUBTEXTO_TEST_HEADLESS:'1',WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port=9281'},stdio:['ignore','pipe','pipe']});
+  child=spawn(path.join(root,'target/debug/subtexto-desktop.exe'),[],{cwd:root,windowsHide:true,env:{...process.env,SUBTEXTO_DATA:output,SUBTEXTO_TEST_HEADLESS:'1',WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--disable-gpu --remote-debugging-port=9281'},stdio:['ignore','pipe','pipe']});
   let diagnostics='';child.stderr.on('data',chunk=>{diagnostics+=chunk;});child.on('error',error=>{diagnostics+=error.message;});
-  const deadline=Date.now()+30000;let available=false;
+  const deadline=Date.now()+60000;let available=false;
   while(Date.now()<deadline){
     if(child.exitCode!==null)throw Error('Desktop exited: '+child.exitCode+' '+diagnostics);
     try{const response=await fetch('http://127.0.0.1:9281/json/version');if(response.ok){available=true;break;}}catch{}
     await new Promise(resolve=>setTimeout(resolve,200));
+  }
+  if(!available){
+    let apiStatus;try{apiStatus=await fetch('http://127.0.0.1:41631/api/status',{signal:AbortSignal.timeout(2000)}).then(response=>response.json());}catch(error){apiStatus=error.message;}
+    fs.writeFileSync(path.join(output,'diagnostics.json'),JSON.stringify({apiStatus,diagnostics,exitCode:child.exitCode,webviewRuntime:process.env.WEBVIEW2_BROWSER_EXECUTABLE_FOLDER||null},null,2));
   }
   assert(available,'WebView2 debugger did not start: '+diagnostics);
   browser=await chromium.connectOverCDP('http://127.0.0.1:9281');

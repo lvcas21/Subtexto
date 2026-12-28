@@ -40,6 +40,7 @@ fn main() {
             let studio =
                 tauri::async_runtime::block_on(server::Studio::new(config, address.to_string()))?;
             let router = studio.router();
+            if test_profile.is_some() { eprintln!("Subtexto desktop test: backend ready"); }
             let shutdown = studio.shutdown.clone();
             let signal = shutdown.clone();
             let task = tauri::async_runtime::spawn(async move {
@@ -63,6 +64,7 @@ fn main() {
                 .on_navigation(move |url| url.origin().ascii_serialization() == allowed);
             if let Some(profile) = test_profile { window = window.data_directory(profile); }
             window.build()?;
+            if cfg!(debug_assertions) && std::env::var_os("SUBTEXTO_TEST_HEADLESS").is_some() { eprintln!("Subtexto desktop test: window ready"); }
             Ok(())
         });
     let application = builder
