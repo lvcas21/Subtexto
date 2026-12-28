@@ -10,4 +10,11 @@ tauri-build = { version = "2", features = [] }
 subtexto-core = { path = "../crates/subtexto-core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2.14.1"
 tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+semver = "1"
+serde_json = "1"
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }

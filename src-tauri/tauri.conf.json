@@ -3,15 +3,24 @@
   "productName": "Subtexto",
   "version": "1.4.0",
   "identifier": "cl.subtexto.desktop",
-  "build": { "frontendDist": "../ui" },
+  "build": {
+    "frontendDist": "../ui"
+  },
   "app": {
     "windows": [],
-    "security": { "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; object-src 'none'; base-uri 'none'" }
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; object-src 'none'; base-uri 'none'"
+    }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
-    "icon": ["icons/icon.ico", "../ui/assets/icon.png"],
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico",
+      "../ui/assets/icon.png"
+    ],
     "resources": {
       "../resources/runtime/": "runtime/",
       "../TERCEROS.txt": "TERCEROS.txt",
@@ -19,6 +28,19 @@
       "../ui/assets/OFL-Inter.txt": "licenses/OFL-Inter.txt",
       "../ui/assets/OFL-Manrope.txt": "licenses/OFL-Manrope.txt",
       "../ui/assets/fonts/": "licenses/subtitle-fonts/"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "requireSignedVersion": true,
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJGMEFFMkFERUM0QTA1MzIKUldReUJVcnNyZUlLdjZqQXQ0K1pNZjZjaTdBNlFQQ2J5TC9PeXVhQ0NGZWlOVmxIM25nMlNYRVMK",
+      "endpoints": [
+        "https://github.com/lvcas21/Subtexto/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

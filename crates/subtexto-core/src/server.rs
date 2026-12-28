@@ -34,7 +34,7 @@ use uuid::Uuid;
 static PUBLIC: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../ui");
 const BYTE_LIMIT: u64 = 2_000_000_000;
 const JSON_LIMIT: usize = 6_000_000;
-const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; object-src 'none'; base-uri 'none'";
+const CSP: &str = "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; object-src 'none'; base-uri 'none'";
 pub type ShutdownToken = CancellationToken;
 pub type StudioRouter = Router;
 
@@ -91,7 +91,7 @@ enum Operation {
 
 pub struct Studio {
     documents: crate::projects::Store,
-    mutations: Mutex<()>,
+    mutations: Arc<Mutex<()>>,
     storage: PathBuf,
     runtime: Runtime,
     jobs: RwLock<HashMap<String, Arc<Job>>>,
@@ -146,7 +146,7 @@ impl Studio {
         }
         let studio = Arc::new(Self {
             documents: crate::projects::Store::new(storage.clone()),
-            mutations: Mutex::new(()),
+            mutations: Arc::new(Mutex::new(())),
             storage,
             runtime,
             jobs: RwLock::new(HashMap::new()),
@@ -196,6 +196,17 @@ impl Studio {
             .layer(DefaultBodyLimit::disable())
             .layer(middleware::from_fn_with_state(self.clone(), protect))
             .with_state(self.clone())
+    }
+
+    /// Hold across native installation so no import, save or job can begin.
+    pub async fn lock_for_update(&self) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+        let guard = self.mutations.clone().lock_owned().await;
+        for job in self.jobs.read().await.values() {
+            if job.control.view.read().await.state == "running" {
+                anyhow::bail!("Hay procesos en curso. Espera a que terminen antes de instalar.");
+            }
+        }
+        Ok(guard)
     }
 
     async fn get_project(&self, id: &str) -> ApiResult<(Value, PathBuf)> {
@@ -378,6 +389,7 @@ async fn create_project(
     request: Request,
 ) -> ApiResult<Json<Value>> {
     let body = document_body(request).await?;
+    let _guard = studio.mutations.lock().await;
     Ok(Json(
         studio
             .documents
@@ -496,6 +508,7 @@ async fn save_document(
     RoutePath(id): RoutePath<String>,
     request: Request,
 ) -> ApiResult<Json<Value>> {
+    let _guard = studio.mutations.lock().await;
     studio.get_project(&id).await?;
     let body = document_body(request).await?;
     Ok(Json(
@@ -1231,6 +1244,38 @@ mod tests {
             assert!(byte_range(&headers, 10).is_err());
         }
         assert!(safe_child(Path::new("."), &json!("../private")).is_err());
+    }
+
+    #[tokio::test]
+    async fn update_installation_lock_waits_for_saves_and_blocks_new_project_mutations() {
+        let temp = tempfile::tempdir().unwrap();
+        let studio = Studio::new(
+            Config {
+                storage: temp.path().into(),
+                runtime: temp.path().into(),
+            },
+            "127.0.0.1:3000".into(),
+        )
+        .await
+        .unwrap();
+        let guard = studio.lock_for_update().await.unwrap();
+        let response = studio.router().oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/library")
+                .header("host", "127.0.0.1:3000")
+                .body(Body::from(r#"{"name":"During installation"}"#))
+                .unwrap(),
+        );
+        tokio::pin!(response);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), &mut response)
+                .await
+                .is_err()
+        );
+        drop(guard);
+        assert_eq!(response.await.unwrap().status(), StatusCode::OK);
+        studio.shutdown.cancel();
     }
 
     #[tokio::test]

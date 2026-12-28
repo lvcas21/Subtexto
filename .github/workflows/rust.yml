@@ -47,16 +47,39 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install native desktop test client
+        run: npm ci --ignore-scripts
+      - name: Prepare WebView2 for native UI tests
+        run: ./scripts/prepare-webview-ci.ps1
       - name: Prepare Rust and Clippy
         run: |
           rustup toolchain install stable --no-self-update --profile minimal --component clippy
           rustup default stable
       - name: Check Rust warnings
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Test core
-        run: cargo test -p subtexto-core --locked
+      - name: Validate pinned Windows release resources
+        run: node scripts/prepare-runtime.cjs
+      - name: Test core and signed updater
+        run: cargo test --workspace --locked
       - name: Build Windows desktop
         run: cargo build -p subtexto-desktop --locked
+      - name: Test real Tauri and WebView2 update bridge
+        run: node scripts/test-desktop.cjs
+      - name: Upload native failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-desktop-failure
+          path: |
+            test-output/desktop-*/failure.txt
+            test-output/desktop-*/failure-*.png
+            test-output/desktop-*/diagnostics.json
+          if-no-files-found: ignore
+          retention-days: 7
   media:
     name: Media and browser tests
     runs-on: ubuntu-latest
