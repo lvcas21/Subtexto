@@ -104,6 +104,7 @@
             </div>
             <div class="style-section">
               <label class="style-label" for="caption-font">Fuente</label>
+              <button id="browse-fonts" class="button secondary" type="button">Explorar fuentes con mi texto</button>
               <div class="select-shell style-select"><select id="caption-font"><option value="arial">Arial</option><option value="verdana">Verdana</option><option value="georgia">Georgia</option><option value="trebuchet">Trebuchet MS</option><option value="courier">Courier New</option><option value="impact">Impact</option></select><i data-icon="chevron"></i></div>
             </div>
             <div class="style-section highlight-setting" id="highlight-setting" hidden>
@@ -229,6 +230,12 @@
     <h2>¿Generar subtítulos de nuevo?</h2>
     <p>La transcripción automática reemplazará los subtítulos actuales. Puedes recuperarlos con Deshacer.</p>
     <div class="dialog-actions"><button id="confirm-cancel" class="button secondary" type="button">Cancelar</button><button id="confirm-generate" class="button primary" type="button">Generar subtítulos</button></div>
+  </dialog>
+  <dialog id="font-dialog" class="dialog font-dialog">
+    <div class="dialog-header"><h2>Elige tu fuente</h2><button class="icon-btn" data-close="font-dialog" type="button" aria-label="Cerrar fuentes"><i data-icon="close"></i></button></div>
+    <p class="style-help">Compara el mismo fotograma y texto. Elegir una fuente conserva la posición, los tiempos y el modo de aparición.</p>
+    <div class="font-toolbar"><label>Buscar fuente<input id="font-search" type="search" placeholder="Nombre de la familia"></label><label>Texto de muestra<input id="font-sample-text" maxlength="80"></label></div>
+    <div id="font-gallery" aria-live="polite"></div>
   </dialog>
   <dialog id="projects-dialog" class="dialog projects-dialog">
     <div class="dialog-header"><h2>Mis proyectos</h2><button class="icon-btn" data-close="projects-dialog" type="button" aria-label="Cerrar biblioteca"><i data-icon="close"></i></button></div>

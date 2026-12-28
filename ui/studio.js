@@ -2,6 +2,7 @@ import { DEFAULT_STYLE, FONTS, normalizeStyle, captionWords, hasWordTimings, ret
 import { nextKeptTime } from './silence-model.js';
 import { ProjectSaver } from './project-save.js';
 import { setupLibrary } from './project-library.js';
+import { setupFontPicker, DESIGNS } from './font-picker.js';
 
 const icons = {
   folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -506,6 +507,10 @@ function renderStyle() {
   overlay.style.setProperty('--caption-weight', FONTS[style.font].weight);
   overlay.style.setProperty('--caption-highlight', style.highlight);
   $('presets').querySelectorAll('[data-preset]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.preset === style.preset)));
+  $('presets').querySelectorAll('[data-design]').forEach(button => {
+    const design=DESIGNS.find(item=>item.id===button.dataset.design);
+    button.setAttribute('aria-pressed',String(Object.entries(design.style).every(([key,value])=>style[key]===value)));
+  });
   $('caption-size').value = String(style.size);
   $('size-value').textContent = String(style.size) + '%';
   rangeFill($('caption-size'));
@@ -1401,6 +1406,18 @@ document.addEventListener('keydown', (event) => {
     if (event.shiftKey) restoreHistory(history.future, history.past);
     else restoreHistory(history.past, history.future);
   }
+});
+
+setupFontPicker({
+  getStyle:() => state.style,
+  getText:() => state.captions.find(caption=>caption.id===state.selected)?.text || state.captions[0]?.text || 'Así se ve tu subtítulo',
+  getFrame:() => {
+    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return '';
+    const canvas=document.createElement('canvas');canvas.width=480;canvas.height=Math.round(480*video.videoHeight/video.videoWidth);
+    canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
+    return canvas.toDataURL('image/jpeg',0.75);
+  },
+  apply:patchStyle,
 });
 
 setupLibrary({

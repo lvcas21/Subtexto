@@ -22,8 +22,8 @@ const ready = new Promise((resolve,reject)=>{
 const sample = [{ id:'test-phrase', start:0, end:3, text:'Hola mundo', words:[{start:0.2,end:0.8,text:'Hola'},{start:1.2,end:2,text:'mundo'}] }];
 const errors=[];
 async function json(url,init) { const response=await fetch(origin+url,init);const value=await response.json();assert(response.ok,JSON.stringify(value));return value; }
-async function exportVideo(project,mode,captions=sample,font='georgia') {
-  const task=await json('/api/projects/'+project.id+'/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({captions,style:{mode,font,x:25,y:35,highlight:'#ffff00'},name:mode})});
+async function exportVideo(project,mode,captions=sample,font='georgia',style={}) {
+  const task=await json('/api/projects/'+project.id+'/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({captions,style:{mode,font,x:25,y:35,highlight:'#ffff00',...style},name:mode})});
   const deadline=Date.now()+30000;
   while(Date.now()<deadline){
     const job=await json('/api/jobs/'+task.id);
@@ -171,6 +171,29 @@ async function main(){
   }
   assert.equal(shapes.size,fontCatalog.length,'Font exports fell back to the same face');
   console.log('PASS: ocho fuentes locales cargan en navegador y producen MP4 distintos usando sus mismos archivos');
+  const pickerBefore=await stored();
+  await page.setViewportSize({width:1440,height:1700});await page.locator('#browse-fonts').click();
+  await page.evaluate(()=>document.fonts.ready);
+  assert.equal(await page.locator('.font-card').count(),14);
+  await page.locator('#font-sample-text').fill('¡Tu historia merece verse bien!');
+  await page.locator('#font-dialog').screenshot({path:path.join(output,'font-comparison.png')});
+  assert.deepEqual((await stored()).captions,pickerBefore.captions);
+  await page.locator('#font-search').fill('lilita');assert.equal(await page.locator('.font-card').count(),1);
+  await page.locator('.font-card[data-font=lilitaone]').click();
+  const picked=await stored();assert.equal(picked.style.font,'lilitaone');
+  assert.equal(picked.style.mode,pickerBefore.style.mode);assert.equal(picked.style.x,pickerBefore.style.x);assert.equal(picked.style.y,pickerBefore.style.y);
+  for(const design of ['headline','podcast','social','minimal']){
+    await page.locator('[data-design='+design+']').click();
+    assert.equal(await page.locator('[data-design='+design+']').getAttribute('aria-pressed'),'true');
+    const styled=await stored();assert.deepEqual(styled.captions,pickerBefore.captions);
+    assert.equal(styled.style.mode,pickerBefore.style.mode);assert.equal(styled.style.x,pickerBefore.style.x);assert.equal(styled.style.y,pickerBefore.style.y);
+  }
+  await page.locator('#undo').click();assert.equal((await stored()).style.font,'patuaone');
+  await page.locator('#redo').click();assert.equal((await stored()).style.font,'poppins');
+  await page.waitForFunction(()=>!JSON.parse(localStorage.getItem('subtexto-project-v1')).dirty);
+  await page.reload();await page.waitForFunction(()=>Boolean(document.getElementById('save-status').dataset.projectId));
+  await page.locator('#style-tab').click();assert.equal(await page.locator('[data-design=minimal]').getAttribute('aria-pressed'),'true');
+  console.log('PASS: selector agrupado con texto propio, búsqueda, diseños independientes de modo/posición/tiempos y persistencia');
   const portrait=path.join(output,'portrait.mp4');
   execFileSync(ffmpeg,['-v','error','-nostdin','-y','-f','lavfi','-i','color=c=black:s=360x640:r=30:d=3','-an','-c:v','libx264','-pix_fmt','yuv420p',portrait],{windowsHide:true});
   await page.locator('#video-input').setInputFiles(portrait);await page.waitForFunction(()=>document.getElementById('video-ratio').textContent==='9:16');
@@ -179,6 +202,13 @@ async function main(){
   await page.mouse.move(vertical.x+vertical.width/2,vertical.y+vertical.height/2);await page.mouse.down();await page.mouse.move(vertical.x+vertical.width/2-30,vertical.y+vertical.height/2-60,{steps:5});await page.mouse.up();
   const screen=await page.locator('#screen').boundingBox(),text=await page.locator('#caption-overlay').boundingBox();
   assert(text.x>=screen.x-1&&text.x+text.width<=screen.x+screen.width+1&&text.y>=screen.y-1);
+  const verticalBefore=await stored();
+  await page.locator('[data-design=podcast]').click();
+  const verticalStyled=await stored();assert.deepEqual(verticalStyled.captions,verticalBefore.captions);
+  assert.equal(verticalStyled.style.x,verticalBefore.style.x);assert.equal(verticalStyled.style.y,verticalBefore.style.y);
+  const verticalOutput=await exportVideo({id:verticalStyled.id},'phrase',verticalStyled.captions,verticalStyled.style.font,verticalStyled.style);
+  const verticalPixels=execFileSync(ffmpeg,['-v','error','-ss','0.5','-i',verticalOutput,'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','pipe:1'],{windowsHide:true,maxBuffer:1024*1024});
+  assert.equal(verticalPixels.length,360*640*3);assert(verticalPixels.filter(channel=>channel>180).length>300);
   assert.deepEqual(errors,[]);console.log('PASS: arrastre dentro de un video vertical 9:16');
   console.log('Resultados: '+output);
 }
