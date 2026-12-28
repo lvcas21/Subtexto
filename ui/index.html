@@ -23,6 +23,7 @@
         <button id="rename-project" class="icon-btn tiny" type="button" title="Renombrar proyecto" aria-label="Renombrar proyecto"><i data-icon="edit"></i></button>
       </div>
       <div class="top-actions">
+        <button id="check-updates" class="button plain" type="button" disabled><i data-icon="download"></i><span>Revisar actualizaciones</span></button>
         <button id="projects-button" class="button secondary" type="button"><i data-icon="folder"></i><span>Proyectos</span></button>
         <button id="import-button" class="button secondary" type="button"><i data-icon="upload"></i><span>Importar video</span></button>
         <button id="export-button" class="button primary" type="button"><i data-icon="download"></i><span>Exportar</span></button>
@@ -30,6 +31,7 @@
     </div>
   </header>
 
+  <aside id="update-banner" class="update-banner" role="status" hidden><span id="update-banner-text"></span><div><button id="update-open" class="button plain" type="button">Ver actualización</button><button id="update-dismiss" class="button plain" type="button">Más tarde</button></div></aside>
   <main class="workspace" id="workspace">
     <div class="workspace-heading">
       <div>
@@ -230,6 +232,17 @@
     <h2>¿Generar subtítulos de nuevo?</h2>
     <p>La transcripción automática reemplazará los subtítulos actuales. Puedes recuperarlos con Deshacer.</p>
     <div class="dialog-actions"><button id="confirm-cancel" class="button secondary" type="button">Cancelar</button><button id="confirm-generate" class="button primary" type="button">Generar subtítulos</button></div>
+  </dialog>
+  <dialog id="update-dialog" class="dialog">
+    <div class="dialog-header"><h2>Actualizaciones</h2><button id="update-close" class="icon-btn" type="button" aria-label="Cerrar actualizaciones"><i data-icon="close"></i></button></div>
+    <p id="update-current" class="style-help"></p>
+    <p id="update-status" role="status" aria-live="polite"></p>
+    <p id="update-error" class="update-error" role="alert" hidden></p>
+    <p id="update-notes" class="update-notes" hidden></p>
+    <progress id="update-progress" max="100" hidden></progress>
+    <p id="update-blocked" class="style-help" hidden></p>
+    <p class="style-help">La instalación guarda tus cambios y reinicia Subtexto. Los proyectos se conservan.</p>
+    <div class="dialog-actions"><button id="update-cancel-download" class="button secondary" type="button" hidden>Cancelar descarga</button><button id="update-action" class="button primary" type="button">Revisar</button></div>
   </dialog>
   <dialog id="font-dialog" class="dialog font-dialog">
     <div class="dialog-header"><h2>Elige tu fuente</h2><button class="icon-btn" data-close="font-dialog" type="button" aria-label="Cerrar fuentes"><i data-icon="close"></i></button></div>

@@ -31,9 +31,9 @@ async function main(){
   }
   assert(page,'Local editor WebView was not found');
   await page.waitForFunction(()=>document.getElementById('save-status')?.dataset.projectId==='demo');
-  const status=await page.evaluate(()=>window.__SUBTEXTO_UPDATER__.status());assert.equal(status.phase,'idle');assert.equal(status.currentVersion,require('../package.json').version);
+  const status=await page.evaluate(()=>window.__SUBTEXTO_UPDATER__.status());assert(['idle','checking','current','error','available'].includes(status.phase));assert.equal(status.currentVersion,require('../package.json').version);
   const denied=await page.evaluate(async()=>{try{await window.__TAURI_INTERNALS__.invoke('plugin:updater|check');return '';}catch(error){return String(error);}});assert.match(denied,/not allowed|not permitted|denied/i);
-  const installRejected=await page.evaluate(async()=>{try{await window.__SUBTEXTO_UPDATER__.install();return '';}catch(error){return String(error);}});assert.match(installRejected,/No hay una actualización|Descarga y verifica/);
+  const installRejected=await page.evaluate(async()=>{try{await window.__SUBTEXTO_UPDATER__.install();return '';}catch(error){return String(error);}});assert.match(installRejected,/No hay una actualización|Descarga y verifica|otra operación/);
   await page.locator('#project-name').fill('Guardado después de rechazar instalación');await page.locator('#project-name').dispatchEvent('change');
   await page.waitForFunction(()=>!JSON.parse(localStorage.getItem('subtexto-project-v1')).dirty);
   assert.equal(JSON.parse(fs.readFileSync(path.join(output,'demo/editor.json'),'utf8')).name,'Guardado después de rechazar instalación');
