@@ -24,3 +24,11 @@ if (-not $runtime) {
 if (-not $runtime) { throw 'WebView2 Runtime was not found after preparation.' }
 "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER=$($runtime.FullName)" | Out-File -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Append
 Write-Output "WebView2 Runtime ready: $($runtime.Name)"
+# Elevated runners ignore WEBVIEW2_* environment arguments in recent runtimes.
+# Scope the supported machine policy to this application's IDs on this disposable VM.
+$policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+New-Item -Path $policy -Force | Out-Null
+foreach ($appId in @('subtexto-desktop.exe','cl.subtexto.desktop')) {
+  New-ItemProperty -LiteralPath $policy -Name $appId -Value '--disable-gpu --remote-debugging-port=9281' -PropertyType String -Force | Out-Null
+}
+Write-Output 'Subtexto-only WebView2 debugging policy ready for the CI runner.'
