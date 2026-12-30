@@ -12,18 +12,30 @@ Se usó el clip incluido en `ui/assets/demo.mp4`, con voz de FLEURS `es_419`, ID
 se tomó de `demo.json`. Sus tiempos son de edición y no tienen marcas por palabra,
 así que no se usaron como referencia temporal.
 
-| Configuración, seis hilos CPU | WER | CER | Palabras con tiempos | Tiempo de Whisper |
+| Configuración, seis hilos CPU | WER | CER | Palabras con tiempos en el analizador 1.5.0 | Tiempo de Whisper |
 | --- | ---: | ---: | ---: | ---: |
 | `base-q5_1`, configuración de 1.5.0 | 20,0 % | 4,8 % | 32 de 32 | 26,3 s |
 | `base-q5_1`, más `-dtw base` | 20,0 % | 4,8 % | 32 de 32 | 24,6 s |
+| `base-q5_1`, más `-nfa -dtw base` | 20,0 % | 4,8 % | 32 de 32 | 10,3 s |
 | `small-q5_1`, misma configuración de 1.5.0 | 23,3 % | 5,3 % | 24 de 32 | 98,2 s |
 
-Una ejecución por configuración, archivo de 17 s. La fila DTW emitió `t_dtw: -1`
-para los tokens de texto y conservó los mismos intervalos de la línea base en el
-binario distribuido. El modelo `small` aumentó el tamaño del archivo de 59,7 MB a
-190,1 MB, empeoró el texto de esta muestra y dejó una frase sin tiempos por palabra
-después de pasar por el analizador. Estos datos no justifican sustituir `base`.
-El tiempo por sí solo no permite comparar velocidad de forma general.
+Una ejecución por configuración, archivo de 17 s. El binario desactiva DTW con
+flash attention. Con `-nfa -dtw base` sí emitió marcas `t_dtw`. Subtexto todavía
+lee los offsets convencionales. Hace falta medir las marcas DTW frente a una
+referencia temporal antes de adoptar ese modo. `small` aumentó el tamaño del
+archivo de 59,7 MB a 190,1 MB y empeoró el texto de esta muestra. Estos datos no
+justifican sustituir `base`. Una ejecución por variante tampoco basta para una
+comparación general de velocidad.
+
+### Corrección de marcas de duración cero
+
+En la salida de `small`, dos palabras tenían inicio y fin idénticos. El analizador
+de 1.5.0 descartaba por eso los tiempos de las ocho palabras de la frase. Con el
+cambio, reserva hasta 10 ms para cada palabra afectada si hay espacio entre
+vecinas, y conserva las demás marcas. La misma salida pasa de 24 a 32 palabras
+con tiempos válidos. El texto y los tiempos que ya eran válidos dan el mismo
+resultado. Esto mejora la cobertura de sincronización. Los 10 ms son una
+estimación mínima y no una medición de cuánto duró la palabra.
 
 Un caso visible en la línea base es «milisegundos», que aparece como «milésimos
 segundos». La segunda palabra queda activa de 12,04 a 15,00 s. Esa duración se
@@ -48,7 +60,7 @@ fs.writeFileSync('test-output/transcription-baseline/reference.json', JSON.strin
 node scripts/score-transcription.cjs "$out/reference.json" "$out/base-captions.json"
 ```
 
-Para repetir los otros intentos, cambia `-of` y añade `-dtw base` o selecciona el
+Para repetir los otros intentos, cambia `-of` y añade `-dtw base`, `-nfa -dtw base` o selecciona el
 modelo [`ggml-small-q5_1.bin`](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small-q5_1.bin)
 verificado contra el SHA que publica su distribuidor. El archivo no se incluye en
 Git ni en el instalador.
