@@ -12,8 +12,8 @@ Esta guía es común a todos los agentes que trabajen en el repositorio.
 - `tests`: pruebas Node de los modelos. `scripts`: pruebas de navegador y utilidades.
 
 Leer según la tarea: `CONTRIBUTING.md` (flujo), `docs/PROJECTS.md` (persistencia),
-`docs/UPDATES.md` (actualizador), `docs/FONTS.md` (fuentes), `docs/ROADMAP-NEXT.md`
-(versión 1.6) y `RELEASING.md` (publicación).
+`docs/UPDATES.md` (actualizador), `docs/MODELS.md` (modelos descargables),
+`docs/FONTS.md` (fuentes), `docs/ROADMAP-NEXT.md` (versión 1.6) y `RELEASING.md` (publicación).
 
 ## Reglas del producto
 

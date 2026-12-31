@@ -17,10 +17,13 @@ verifica antes de marcarla lista y vuelve a verificarse antes de instalar.
 Las descargas fallidas o canceladas se pueden reintentar.
 
 Instalar exige que no haya trabajos activos. Se bloquean nuevos trabajos,
-importaciones y guardados durante la instalación. La interfaz debe guardar y
-confirmar el reinicio antes de llamar al comando. El instalador NSIS del plugin
-cierra el proceso y vuelve a abrir la versión instalada. Si no puede iniciar el
-instalador, el editor conserva el servidor operativo y permite reintentar.
+importaciones, guardados y cambios de modelos durante la instalación. Una descarga de
+modelo en curso también impide instalar; los modelos instalados se conservan. El
+bloqueo de los modelos alcanza a otros procesos con la misma carpeta de datos; el de
+proyectos y trabajos, solo a esta aplicación. La interfaz debe guardar y confirmar el
+reinicio antes de llamar al comando. El instalador NSIS del plugin cierra el proceso y
+vuelve a abrir la versión instalada. Si no puede iniciar el instalador, el editor
+conserva el servidor operativo y permite reintentar.
 
 ## Firma y custodia
 
