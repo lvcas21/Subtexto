@@ -38,8 +38,13 @@
         <h1>Editor de subtítulos</h1>
         <p>Genera, edita y sincroniza los subtítulos de tu video.</p>
       </div>
-      <div class="save-status" id="save-status"><span></span> Cambios guardados</div>
+      <div class="save-status busy" id="save-status"><span></span> Abriendo el proyecto…</div>
     </div>
+    <section id="activity" class="activity" aria-label="Operación en curso" hidden>
+      <div class="activity-text"><strong id="activity-title"></strong><p><span id="activity-stage" role="status"></span> <span id="activity-percent"></span></p></div>
+      <div class="activity-actions"><button id="activity-cancel" class="button secondary" type="button">Cancelar</button><button id="activity-retry" class="button primary" type="button" hidden>Reintentar</button><button id="activity-close" class="button secondary" type="button" hidden>Cerrar</button></div>
+      <progress id="activity-bar" max="100" aria-labelledby="activity-title activity-stage"></progress>
+    </section>
     <div class="editor-grid">
       <section class="card preview-card" aria-label="Vista previa del video">
         <header class="panel-header">
@@ -87,8 +92,8 @@
             <div class="select-shell"><select id="language"><option value="es">Español</option><option value="auto">Detectar automáticamente</option><option value="en">Inglés</option><option value="pt">Portugués</option><option value="fr">Francés</option><option value="it">Italiano</option><option value="de">Alemán</option></select><i data-icon="chevron"></i></div>
           </div>
           <div id="task-progress" class="task-progress" hidden>
-            <div><span id="task-label" aria-live="polite">Preparando reconocimiento…</span><button id="cancel-task" class="icon-btn tiny" type="button" title="Cancelar reconocimiento" aria-label="Cancelar reconocimiento"><i data-icon="close"></i></button></div>
-            <progress id="task-bar" max="100"></progress>
+            <div><span id="task-label" aria-live="polite">Preparando reconocimiento…</span><button id="task-retry" class="button plain" type="button" hidden>Reintentar</button><button id="cancel-task" class="icon-btn tiny" type="button" title="Cancelar reconocimiento" aria-label="Cancelar reconocimiento"><i data-icon="close"></i></button></div>
+            <progress id="task-bar" max="100" aria-labelledby="task-label"></progress>
           </div>
           <div id="caption-list" class="caption-list" role="list" aria-label="Segmentos de subtítulos"></div>
           <div class="inspector-footer">
@@ -190,7 +195,7 @@
       <label for="silence-padding">Margen de voz (s)<input id="silence-padding" type="number" min="0" max="0.5" step="0.01" value="0.12" required></label>
     </div>
     <p class="style-help">Lo que quede por debajo del umbral se considera silencio. Un valor más alto elimina más audio. El margen conserva un pequeño espacio antes y después de la voz.</p>
-    <div id="silence-progress" class="silence-progress" hidden><span id="silence-status" role="status"></span><progress id="silence-bar" max="100"></progress></div>
+    <div id="silence-progress" class="silence-progress" hidden><span id="silence-status" role="status"></span><progress id="silence-bar" max="100" aria-labelledby="silence-status"></progress></div>
     <p id="silence-summary" class="silence-summary" aria-live="polite">Pulsa Analizar para revisar cuánto se recortará antes de aplicarlo.</p>
     <div id="silence-preview-panel" hidden>
       <label class="silence-preview-toggle"><input id="silence-preview-skip" type="checkbox" checked> Saltar los silencios al reproducir la vista previa</label>
@@ -211,7 +216,8 @@
       <label><input type="radio" name="format" value="srt"><i data-icon="captions"></i><span><b>Archivo SRT</b><small>Texto y tiempos para otros editores</small></span></label>
     </fieldset>
     <p class="style-help">El MP4 conserva la posición, la fuente y el resaltado. El SRT guarda texto y tiempos; en modo palabra a palabra crea una entrada por palabra.</p>
-    <div class="export-progress" id="export-progress" hidden><span id="export-status" role="status"></span><progress id="export-bar" max="100"></progress></div>
+    <div class="export-progress" id="export-progress" hidden><span id="export-status" role="status"></span><progress id="export-bar" max="100" aria-labelledby="export-status"></progress></div>
+    <p id="export-error" class="operation-error" role="alert" hidden></p>
     <div class="dialog-actions"><button id="export-cancel" class="button secondary" data-close="export-dialog" type="button">Cancelar</button><button id="export-confirm" class="button primary" type="button"><i data-icon="download"></i> Exportar</button></div>
   </dialog>
 
@@ -254,7 +260,8 @@
     <div class="dialog-header"><h2>Mis proyectos</h2><button class="icon-btn" data-close="projects-dialog" type="button" aria-label="Cerrar biblioteca"><i data-icon="close"></i></button></div>
     <div class="library-toolbar"><button id="new-project" class="button primary" type="button">Nuevo proyecto</button><button id="library-import" class="button secondary" type="button">Importar video nuevo</button><select id="library-filter" aria-label="Estado de los proyectos"><option value="active">Activos</option><option value="archived">Archivados</option><option value="trash">Papelera</option></select></div>
     <p class="style-help">Un video por proyecto. La papelera conserva los archivos y permite restaurarlos.</p>
-    <div id="project-library" aria-live="polite"></div>
+    <p id="library-status" class="library-status" role="status"></p>
+    <div id="project-library"></div>
   </dialog>
 </body>
 </html>

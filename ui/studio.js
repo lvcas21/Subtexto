@@ -4,6 +4,7 @@ import { ProjectSaver } from './project-save.js';
 import { setupLibrary } from './project-library.js';
 import { setupFontPicker, DESIGNS } from './font-picker.js';
 import { setupUpdates } from './updates.js';
+import { setupActivity } from './activity.js';
 
 const icons = {
   folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -60,10 +61,12 @@ const stateKey = 'subtexto-project-v1';
 const history = { past: [], future: [] };
 const state = {
   project: null, name: '', captions: [], style: { ...defaultStyle }, selected: null, updating:false,
-  current: 0, showCaptions: true, language: 'es', zoom: 1, importing: false, generating: null, exporting: null, silencing: null,
+  current: 0, showCaptions: true, language: 'es', zoom: 1, importing: false, replacing: null, generating: null, exporting: null, silencing: null,
 };
 const silence = { analysisId: null, plan: null, projectId: null };
 const transcriptionTasks = new Map();
+const transcriptionErrors = new Map();
+const activity = setupActivity();
 let silenceAnimation;
 let toastTimer;
 let animation;
@@ -135,11 +138,25 @@ const saver = new ProjectSaver({
   cache: cacheDraft,
   status: (id, status, error) => {
     if (state.project?.projectId !== id) return;
-    $('save-status').classList.toggle('busy', status === 'saving');
-    $('save-status').innerHTML = '<span></span> ' + ({saving:'Guardando en disco…',saved:'Cambios guardados',error:'No se pudo guardar. Cambios pendientes'}[status]);
+    renderSaveStatus(status);
     if (error) notify(error.message, true);
   },
 });
+
+function renderSaveStatus(status) {
+  const node = $('save-status');
+  node.classList.toggle('busy', status === 'saving');
+  node.innerHTML = '<span></span> ' + ({saving:'Guardando en disco…',saved:'Cambios guardados',error:'No se pudo guardar. Cambios pendientes'}[status]);
+  if (status !== 'error') return;
+  const retry = document.createElement('button');
+  retry.type = 'button'; retry.className = 'button plain'; retry.textContent = 'Reintentar';
+  retry.addEventListener('click', async () => {
+    renderSaveStatus('saving');
+    await saver.flush().catch(() => {});
+    renderSaveStatus(saver.pending.has(state.project?.projectId) ? 'error' : 'saved');
+  });
+  node.append(retry);
+}
 
 function save() {
   if (state.project && !state.updating) saver.enqueue(editorSnapshot());
@@ -155,10 +172,18 @@ window.addEventListener('beforeunload', event => {
 function renderButtons() {
   const working = !state.project || state.project.empty || state.importing || state.updating;
   const processing = Boolean(state.generating || state.exporting || state.silencing);
+  // The video of the open project is being replaced: edits would be rejected.
+  const replacing = Boolean(state.replacing && state.replacing === state.project?.projectId);
+  const editor = document.querySelector('.editor-grid');
+  editor.inert = replacing;
+  editor.setAttribute('aria-busy', String(Boolean(state.importing)));
+  $('project-name').disabled = $('rename-project').disabled = replacing;
+  $('import-button').querySelector('span').textContent = state.importing === true ? 'Importando…' : 'Importar video';
   $('generate').disabled = working || processing || !state.project.hasAudio;
   $('generate').title = state.project && !state.project.hasAudio ? 'El video no tiene audio' : '';
-  $('import-button').disabled = state.importing || processing;
-  $('projects-button').disabled = state.importing || Boolean(state.silencing || state.exporting);
+  $('import-button').disabled = Boolean(state.importing) || processing;
+  $('projects-button').disabled = Boolean(state.importing || state.silencing || state.exporting);
+  $('task-retry').disabled = $('generate').disabled;
   $('export-button').disabled = working || processing || !state.captions.some((caption) => caption.text.trim());
   $('silence-button').disabled = working || processing || !state.project.hasAudio;
   $('silence-button').title = state.project && !state.project.hasAudio ? 'El video no tiene una pista de audio' : 'Detectar y eliminar pausas';
@@ -223,8 +248,7 @@ async function loadProject(project, stored = null, {saveChanges = true} = {}) {
   resetSilenceAnalysis();
   state.project = project;
   state.project.projectId = document.projectId;
-  state.generating = transcriptionTasks.get(document.projectId) ?? null;
-  $('task-progress').hidden = !state.generating;
+  renderTask();
   state.name = stored?.name || (project.id === 'demo' ? 'Proyecto de ejemplo' : project.name.replace(/\.[^.]+$/, ''));
   state.captions = (stored?.captions || project.captions || []).map(({ id, start, end, text, words }) => ({ id: id || newId(), start, end, text, ...(words ? { words } : {}) }));
   state.style = normalizeStyle(stored?.style);
@@ -262,8 +286,7 @@ async function loadProject(project, stored = null, {saveChanges = true} = {}) {
   if (override && saveChanges) save();
   else {
     cacheDraft({...editorSnapshot(), revision:document.revision, generation:document.generation ?? 0, dirty:false});
-    $('save-status').classList.remove('busy');
-    $('save-status').innerHTML = '<span></span> Cambios guardados';
+    renderSaveStatus('saved');
   }
   $('save-status').dataset.projectId = project.id;
   const resultKey = 'subtexto-transcription-result:' + document.projectId;
@@ -931,60 +954,107 @@ $('add-caption').addEventListener('click', () => {
   save();
 });
 
-function upload(file, progress, target) {
+function upload(file, progress, target, operation) {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
-    const query = new URLSearchParams({name:file.name});
+    const query = new URLSearchParams({name:file.name, importId:operation.id});
+    operation.request = request;
+    request.addEventListener('loadend', () => { operation.request = null; });
     if (target) { query.set('projectId',target.projectId); query.set('revision',target.revision); query.set('mode',target.mode); }
     request.open('POST', '/api/projects?' + query);
     request.setRequestHeader('Content-Type', 'application/octet-stream');
     request.responseType = 'json';
     request.upload.addEventListener('progress', (event) => {
-      if (event.lengthComputable) progress(Math.round(event.loaded / event.total * 100));
+      if (event.lengthComputable) progress(event.loaded / event.total * 100);
     });
-    request.upload.addEventListener('load', () => progress(100));
+    request.upload.addEventListener('load', () => followImport(operation));
     request.addEventListener('load', () => {
       if (request.status >= 200 && request.status < 300 && request.response) resolve(request.response);
       else reject(new Error(request.response?.error || 'No se pudo importar el video.'));
     });
     request.addEventListener('error', () => reject(new Error('La transferencia del video se interrumpió.')));
+    request.addEventListener('abort', () => reject(new Error('La importación se canceló.')));
     request.send(file);
   });
 }
 
+// After the transfer, the server reports each stage and its real progress.
+async function followImport(operation) {
+  while (operation.request) {
+    const view = await json('/api/imports/' + operation.id).catch(() => null);
+    if (view && operation.request && !operation.cancelled) {
+      activity.update({stage:view.label, progress:view.progress, cancellable:view.state === 'running'});
+    }
+    await delay(420);
+  }
+}
+
+async function cancelImport(operation) {
+  operation.cancelled = true;
+  while (operation.request) {
+    const answer = await json('/api/imports/' + operation.id, {method:'DELETE'}).catch(() => null);
+    if (answer?.cancelled) { operation.request?.abort(); return; }
+    // Already being saved: it finishes and opens as usual.
+    if (answer) { operation.cancelled = false; return; }
+    await delay(200);
+  }
+}
+
 let importTarget = null;
-async function importVideo(file) {
-  if (!file || state.importing || state.exporting || state.silencing || state.updating) return;
+async function importVideo(file, target = null, imported = null) {
+  if (!file) return;
+  if (state.importing || state.exporting || state.silencing || state.updating) {
+    notify('Espera a que termine la operación en curso antes de importar un video.', true);
+    return;
+  }
+  if (target && transcriptionTasks.has(target.projectId)) {
+    notify('Espera a que termine la transcripción de ese proyecto antes de cambiar su video.', true);
+    return;
+  }
   if (!file.size || file.size > 2_000_000_000) {
     notify('Selecciona un video de hasta 2 GB.', true);
     return;
   }
+  document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
+  const operation = {id:crypto.randomUUID(), cancelled:false, request:null};
+  let project = imported;
   state.importing = true;
+  state.replacing = target?.projectId ?? null;
   video.pause();
+  const focused = document.activeElement === $('import-button') || $('activity').contains(document.activeElement);
+  activity.start({title:file.name, stage:'Guardando los cambios pendientes…', cancel:project ? null : () => cancelImport(operation)});
+  if (focused && !project) $('activity-cancel').focus();
   renderButtons();
-  const importText = $('import-button').querySelector('span');
-  $('save-status').classList.add('busy');
-  $('save-status').innerHTML = '<span></span> Preparando video…';
-  importText.textContent = 'Importando…';
+  let restoreFocus = false;
   try {
     await saver.flush();
-    const target = importTarget;
-    importTarget = null;
-    if (target) target.revision = (await json('/api/projects/' + target.projectId + '/editor')).revision;
-    const project = await upload(file, (value) => {
-      importText.textContent = value < 100 ? 'Importando ' + value + '%' : 'Preparando…';
-    }, target);
+    if (!project) {
+      if (target) target.revision = (await json('/api/projects/' + target.projectId + '/editor')).revision;
+      if (operation.cancelled) throw new Error('La importación se canceló.');
+      activity.update({stage:'Copiando el video…', progress:0});
+      project = await upload(file, value => {
+        if (!operation.cancelled) activity.update({stage:'Copiando el video…', progress:value});
+      }, target, operation);
+      operation.cancelled = false;
+    }
+    activity.update({stage:'Abriendo el proyecto…', cancellable:false});
     await loadProject(project);
     setTab(false);
+    restoreFocus = activity.finish();
     notify(project.hasAudio ? 'Video importado. Ya puedes generar subtítulos.' : 'Video importado. Puedes agregar subtítulos manualmente.');
   } catch (error) {
-    notify(error.message, true);
+    if (operation.cancelled) {
+      restoreFocus = activity.finish();
+      notify('Importación cancelada.');
+    } else {
+      activity.fail((project ? 'El video se importó, pero no se pudo abrir. ' : '') + error.message, () => importVideo(file, target, project));
+    }
   } finally {
     state.importing = false;
-    importText.textContent = 'Importar video';
-    $('save-status').classList.remove('busy');
+    state.replacing = null;
     save();
     renderButtons();
+    if (restoreFocus) $('import-button').focus();
   }
 }
 
@@ -995,7 +1065,9 @@ $('import-button').addEventListener('click', () => {
 $('video-input').addEventListener('change', (event) => {
   const file = event.target.files[0];
   event.target.value = '';
-  importVideo(file);
+  const target = importTarget;
+  importTarget = null;
+  importVideo(file, target);
 });
 let dragDepth = 0;
 document.addEventListener('dragenter', (event) => {
@@ -1042,6 +1114,29 @@ async function waitForJob(id, onProgress) {
   }
 }
 
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+// Shows the recognition of the open project, also after switching projects.
+function renderTask() {
+  const id = state.project?.projectId;
+  const task = transcriptionTasks.get(id);
+  const failure = task ? null : transcriptionErrors.get(id);
+  state.generating = task ? task.id ?? true : null;
+  $('task-progress').hidden = !task && !failure;
+  $('task-progress').classList.toggle('error', Boolean(failure));
+  setText($('task-label'), task?.label ?? failure ?? '');
+  $('task-bar').hidden = !task;
+  updateProgress($('task-bar'), task?.progress);
+  $('task-retry').hidden = !failure;
+  const label = failure ? 'Cerrar aviso' : 'Cancelar reconocimiento';
+  $('cancel-task').title = label;
+  $('cancel-task').setAttribute('aria-label', label);
+  $('cancel-task').disabled = Boolean(task && (!task.id || task.cancelling));
+  captionList.setAttribute('aria-busy', String(Boolean(task)));
+}
+
 async function generate() {
   if (!state.project || state.generating || state.silencing) return;
   const projectId = state.project.id;
@@ -1049,22 +1144,20 @@ async function generate() {
   const language = state.language;
   const originalCaptions = JSON.stringify(state.captions);
   const originalGeneration = saver.generations?.get(logicalId);
-  transcriptionTasks.set(logicalId, true);
-  state.generating = true;
+  const task = {id:null, label:'Preparando reconocimiento…', progress:null, cancelling:false};
+  transcriptionTasks.set(logicalId, task);
+  transcriptionErrors.delete(logicalId);
+  renderTask();
   renderButtons();
-  $('task-progress').hidden = false;
-  $('cancel-task').disabled = true;
-  $('task-label').textContent = 'Preparando reconocimiento…';
-  updateProgress($('task-bar'), null);
   try {
     await saver.flush();
     const { id } = await post('/api/projects/' + projectId + '/transcribe', { language });
-    transcriptionTasks.set(logicalId, id);
-    if (state.project?.id === projectId) { state.generating = id; $('cancel-task').disabled = false; }
+    task.id = id;
+    renderTask();
     const job = await waitForJob(id, (update) => {
-      if (state.project?.id !== projectId) return;
-      $('task-label').textContent = update.label;
-      updateProgress($('task-bar'), update.progress);
+      task.progress = task.cancelling ? null : update.progress;
+      if (!task.cancelling) task.label = update.label;
+      renderTask();
     });
     if (state.project?.id !== projectId) {
       if (job?.result.length) {
@@ -1098,13 +1191,11 @@ async function generate() {
       notify('Subtítulos generados. Puedes corregir el texto y los tiempos.');
     }
   } catch (error) {
-    notify(error.message, true);
+    transcriptionErrors.set(logicalId, 'No se pudieron generar los subtítulos. ' + error.message);
+    if (state.project?.projectId !== logicalId) notify('No se pudieron generar los subtítulos de otro proyecto. ' + error.message, true);
   } finally {
     transcriptionTasks.delete(logicalId);
-    if (state.project?.projectId === logicalId) {
-      state.generating = null;
-      $('task-progress').hidden = true;
-    }
+    renderTask();
     renderButtons();
   }
 }
@@ -1115,13 +1206,18 @@ $('generate').addEventListener('click', () => {
 });
 for (const id of ['confirm-close', 'confirm-cancel']) $(id).addEventListener('click', () => $('confirm-dialog').close());
 $('confirm-generate').addEventListener('click', () => { $('confirm-dialog').close(); generate(); });
+$('task-retry').addEventListener('click', () => $('generate').click());
 $('cancel-task').addEventListener('click', async () => {
-  if (typeof state.generating !== 'string') return;
-  $('cancel-task').disabled = true;
+  const task = transcriptionTasks.get(state.project?.projectId);
+  if (!task) { transcriptionErrors.delete(state.project?.projectId); renderTask(); return; }
+  if (!task.id || task.cancelling) return;
+  Object.assign(task, {cancelling:true, label:'Cancelando…', progress:null});
+  renderTask();
   try {
-    await json('/api/jobs/' + state.generating, { method: 'DELETE' });
+    await json('/api/jobs/' + task.id, { method: 'DELETE' });
   } catch (error) {
-    $('cancel-task').disabled = false;
+    task.cancelling = false;
+    renderTask();
     notify(error.message, true);
   }
 });
@@ -1245,7 +1341,7 @@ $('silence-apply').addEventListener('click', async () => {
       await loadProject(project, { captions: project.captions, name: project.name.replace(/\.mp4$/i, ''), style, language, current: 0 });
       setTab(false);
       notify('Silencios eliminados. El video y los subtítulos ya están sincronizados.');
-    } else $('silence-status').textContent = 'Corte cancelado. Se conserva la versión anterior.';
+    } else $('silence-summary').textContent = 'Corte cancelado. Se conserva la versión anterior.';
   } catch (error) {
     $('silence-summary').textContent = error.message;
     notify(error.message, true);
@@ -1283,18 +1379,24 @@ silencePreview.addEventListener('seeked', syncSilencePreview);
 silencePreview.addEventListener('loadedmetadata', () => { if (silence.plan?.kept.length && $('silence-preview-skip').checked) silencePreview.currentTime = silence.plan.kept[0].start; });
 $('silence-preview-skip').addEventListener('change', syncSilencePreview);
 
-$('restore-cut').addEventListener('click', async () => {
+async function restoreOriginal() {
   if (state.importing || state.silencing || state.generating || state.exporting || !state.project?.original) return;
   const original = state.project.original, style = state.style, language = state.language;
-  video.pause(); state.importing = true; renderButtons();
+  const cutId = state.project.id;
+  video.pause(); state.importing = 'restore'; state.replacing = state.project.projectId; renderButtons();
+  activity.start({title:original.name, stage:'Restaurando el video original…'});
   try {
     const project = await json('/api/projects/' + encodeURIComponent(original.id));
     await loadProject(project, { name: original.name, captions: original.captions, style, language, current: 0 });
     setTab(false);
+    activity.finish();
     notify('Se restauraron el video y los subtítulos anteriores al corte.');
-  } catch (error) { notify(error.message, true); }
-  finally { state.importing = false; renderButtons(); }
-});
+  } catch (error) {
+    // Another project may be open by the time it is retried.
+    activity.fail(error.message, () => { if (state.project?.id === cutId) restoreOriginal(); else activity.finish(); });
+  } finally { state.importing = false; state.replacing = null; renderButtons(); }
+}
+$('restore-cut').addEventListener('click', restoreOriginal);
 
 function srtTime(time) {
   const ms = Math.round(time * 1000);
@@ -1324,6 +1426,11 @@ function exportSrt() {
   setTimeout(() => URL.revokeObjectURL(uri), 1200);
 }
 
+function exportError(message = '') {
+  $('export-error').textContent = message;
+  $('export-error').hidden = !message;
+}
+
 function exportBusy(active) {
   $('export-dialog').querySelectorAll('input').forEach((input) => { input.disabled = active; });
   $('export-confirm').disabled = active;
@@ -1344,6 +1451,7 @@ async function startExport() {
     return;
   }
   state.exporting = true;
+  exportError();
   exportBusy(true);
   $('export-cancel').disabled = true;
   $('export-status').textContent = 'Preparando exportación…';
@@ -1364,8 +1472,7 @@ async function startExport() {
     }
     $('export-dialog').close();
   } catch (error) {
-    $('export-status').textContent = error.message;
-    notify(error.message, true);
+    exportError('No se pudo exportar. ' + error.message + ' Puedes intentarlo de nuevo.');
   } finally {
     state.exporting = null;
     $('export-cancel').disabled = false;
@@ -1373,7 +1480,7 @@ async function startExport() {
   }
 }
 
-$('export-button').addEventListener('click', () => $('export-dialog').showModal());
+$('export-button').addEventListener('click', () => { exportError(); $('export-dialog').showModal(); });
 $('export-confirm').addEventListener('click', startExport);
 $('export-dialog').addEventListener('cancel', (event) => { if (state.exporting) event.preventDefault(); });
 $('shortcuts').addEventListener('click', () => $('shortcut-dialog').showModal());
@@ -1392,6 +1499,7 @@ document.querySelectorAll('[data-close]').forEach((button) => button.addEventLis
 }));
 
 document.addEventListener('keydown', (event) => {
+  if (document.querySelector('.editor-grid').inert) return;
   if (event.target.closest('input,textarea,select') || document.querySelector('dialog[open]')) return;
   if (event.code === 'Space' && !event.target.closest('button,a')) {
     event.preventDefault();

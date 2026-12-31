@@ -1,17 +1,36 @@
 // All project transitions flush the editor before modifying its durable document.
 export function setupLibrary({element, request, flush, open, importNew, importInto, current, busy, notify, fallback}) {
   const $ = id => document.getElementById(id);
-  let rows = [];
+  let rows = null;
   let loading = false;
+  let focus = null;
+  function status(text = '', error = false) {
+    $('library-status').textContent = text;
+    $('library-status').classList.toggle('error', error);
+  }
   async function refresh() {
     rows = await request('/api/library');
     render();
   }
   const post = (path, body) => request(path, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body ?? {})});
   function render() {
+    const list = $('project-library');
+    // Rebuilding the list must not drop the keyboard focus.
+    const focused = list.contains(document.activeElement) ? document.activeElement : null;
+    if (focused) focus = {id:focused.closest('.library-project')?.dataset.projectId, text:focused.textContent};
+    list.setAttribute('aria-busy', String(loading));
+    $('new-project').disabled = $('library-import').disabled = loading;
+    if (!rows) {
+      list.replaceChildren();
+      if (!loading) {
+        const retry = document.createElement('button');
+        retry.type = 'button'; retry.className = 'button secondary'; retry.textContent = 'Reintentar';
+        retry.addEventListener('click', load); list.append(retry);
+      }
+      return;
+    }
     const filter = $('library-filter').value;
     const visible = rows.filter(row => filter === 'trash' ? row.deleted : filter === 'archived' ? row.archived && !row.deleted : !row.deleted && !row.archived);
-    const list = $('project-library');
     list.replaceChildren();
     if (!visible.length) { list.textContent = 'No hay proyectos en esta sección.'; return; }
     for (const row of visible) {
@@ -31,13 +50,16 @@ export function setupLibrary({element, request, flush, open, importNew, importIn
       for (const task of row.tasks ?? []) {
         const progress = document.createElement('p');
         progress.textContent = task.label + (task.progress === null ? '' : ' · ' + Math.round(task.progress) + '%');
-        card.append(progress);
+        const bar = document.createElement('progress');
+        bar.max = 100; bar.setAttribute('aria-label', task.label);
+        if (task.progress !== null) bar.value = task.progress;
+        card.append(progress, bar);
       }
       const actions = document.createElement('div'); actions.className = 'library-actions';
-      function button(text, action) {
+      function button(text, action, activity) {
         const node = document.createElement('button'); node.type = 'button'; node.className = 'button secondary'; node.textContent = text;
         node.disabled = loading;
-        node.addEventListener('click', () => run(action)); actions.append(node);
+        node.addEventListener('click', () => run(action, activity)); actions.append(node);
       }
       async function manage(body) {
         await flush();
@@ -50,9 +72,9 @@ export function setupLibrary({element, request, flush, open, importNew, importIn
         }
       }
       if (!row.deleted && !row.archived) {
-        button('Abrir', async () => { await flush(); await open(await request('/api/projects/' + row.projectId + '/editor')); element.close(); });
+        button('Abrir', async () => { await flush(); await open(await request('/api/projects/' + row.projectId + '/editor')); element.close(); }, 'Abriendo «' + row.name + '»…');
         button('Renombrar', async () => { const name = window.prompt('Nombre del proyecto',row.name); if (name?.trim()) await manage({name}); });
-        button('Duplicar', async () => { await flush(); await post('/api/library/' + row.projectId + '/duplicate'); });
+        button('Duplicar', async () => { await flush(); await post('/api/library/' + row.projectId + '/duplicate'); }, 'Duplicando «' + row.name + '»…');
         button(row.empty ? 'Añadir video' : row.available ? 'Reemplazar video' : 'Revincular video', async () => {
           if (!row.empty && row.available && !window.confirm('Se reemplazará el video y se vaciarán los subtítulos. El video anterior se conservará para volver al original. ¿Continuar?')) return;
           await flush(); importInto(row, !row.empty && !row.available ? 'relink' : 'replace'); element.close();
@@ -62,14 +84,23 @@ export function setupLibrary({element, request, flush, open, importNew, importIn
       if (!row.deleted) button('A la papelera', async () => { if (window.confirm('¿Mover «' + row.name + '» a la papelera? Podrás restaurarlo.')) await manage({state:'trash'}); });
       card.append(actions); list.append(card);
     }
+    if (focus && !loading) {
+      const card = Array.from(list.children).find(node => node.dataset.projectId === focus.id);
+      if (element.open && (document.activeElement === document.body || document.activeElement === element)) {
+        Array.from(card?.querySelectorAll('button') ?? []).find(node => node.textContent === focus.text)?.focus();
+      }
+      focus = null;
+    }
   }
-  async function run(action) {
+  async function run(action, activity = 'Actualizando la biblioteca…') {
     if (loading) return;
-    loading = true; render();
-    try { await action(); await refresh(); } catch (error) { notify(error.message,true); }
+    loading = true; status(activity); render();
+    try { await action(); await refresh(); status(); }
+    catch (error) { status(error.message, true); if (!element.open) notify(error.message,true); }
     finally { loading = false; render(); }
   }
-  $('projects-button').addEventListener('click', () => run(async () => { await flush(); await refresh(); element.showModal(); }));
+  function load() { return run(flush, 'Cargando proyectos…'); }
+  $('projects-button').addEventListener('click', () => { if (!element.open) element.showModal(); load(); });
   $('library-filter').addEventListener('change',render);
   $('new-project').addEventListener('click', () => run(async () => {
     const name = window.prompt('Nombre del proyecto','Nuevo proyecto'); if (!name?.trim()) return;
