@@ -48,7 +48,7 @@ const $ = (id) => document.getElementById(id);
 document.querySelectorAll('[data-icon]').forEach((node) => { node.innerHTML = icon(node.dataset.icon); });
 const video = $('video');
 const overlay = $('caption-overlay');
-const overlayText = overlay.firstElementChild;
+const overlayText = overlay.querySelector('span > span');
 const captionList = $('caption-list');
 const timeline = $('timeline-inner');
 const timelineScroll = $('timeline-scroll');

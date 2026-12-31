@@ -298,10 +298,11 @@ fn karaoke_text(caption: &Caption, color: &str) -> String {
 
 pub fn to_ass(captions: &[Caption], style: &Style, width: f64, height: f64) -> String {
     let width = (width / height * 720.).round() as u32;
-    let (outline, border) = if style.preset == "box" {
-        ("6", 3)
-    } else {
-        ("2.25", 1)
+    let (size, padding) = crate::fonts::export_size(style.font, 720. * style.size / 100.);
+    let (outline, border) = match (style.preset == "box", padding) {
+        (true, Some(padding)) => (format!("{padding:.2}"), 3),
+        (true, None) => ("6".into(), 3),
+        _ => ("2.25".to_string(), 1),
     };
     let margin = (width as f64 * 0.055).round() as u32;
     let bold = if crate::fonts::weight(style.font) >= 600 {
@@ -309,7 +310,7 @@ pub fn to_ass(captions: &[Caption], style: &Style, width: f64, height: f64) -> S
     } else {
         0
     };
-    let mut result = format!("[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\nPlayResX: {width}\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Caption,{},{:.2},&H00FFFFFF,&H00FFFFFF,&H20141017,&H30141017,{bold},0,0,0,100,100,0,0,{border},{outline},0,5,{margin},{margin},0,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n", style.font, 720. * style.size / 100.);
+    let mut result = format!("[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\nPlayResX: {width}\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Caption,{},{:.2},&H00FFFFFF,&H00FFFFFF,&H20141017,&H30141017,{bold},0,0,0,100,100,0,0,{border},{outline},0,5,{margin},{margin},0,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n", style.font, size);
     let position = format!(
         "{{\\an5\\pos({:.2},{:.2})}}",
         style.x * width as f64 / 100.,
@@ -483,6 +484,21 @@ mod tests {
         assert_eq!(words[0].start, 1.);
         assert_eq!(words[1].end, 3.);
         assert!((words[0].end - (1. + 8. / 9.)).abs() < 1e-9);
+    }
+    #[test]
+    fn export_size_matches_the_preview_only_where_the_catalog_asks_for_it() {
+        let ass = |font: &str, preset: &str| {
+            let style = normalize_style(&json!({"font":font,"preset":preset,"size":5}));
+            to_ass(&[caption()], &style, 1280., 720.)
+        };
+        assert!(ass("bangers", "classic").contains("Style: Caption,Bangers,39.60,"));
+        assert!(ass("bangers", "classic").contains(",1,2.25,0,5,"));
+        assert!(ass("bangers", "box").contains(",3,4.21,0,5,"));
+        // Earlier fonts keep the output of already exported projects.
+        for (id, family) in [("poppins", "Poppins"), ("arial", "Arial")] {
+            assert!(ass(id, "classic").contains(&format!("Style: Caption,{family},36.00,")));
+            assert!(ass(id, "box").contains(",3,6,0,5,"));
+        }
     }
     #[test]
     fn ass_modes_preserve_position_font_and_active_word_timing() {

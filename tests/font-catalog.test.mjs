@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import catalog from '../ui/assets/fonts/catalog.json' with {type:'json'};
 import {FONTS} from '../ui/caption-model.js';
+import {DESIGNS} from '../ui/font-picker.js';
 
 // Check the actual shipped binary, rather than relying on the catalog's labels.
 function table(bytes,tag) {
@@ -34,8 +35,8 @@ function glyph(bytes,point) {
   return 0;
 }
 test('bundled fonts have reproducible binaries, correct weight, OFL and Spanish glyphs',()=>{
-  assert.equal(catalog.length,8);
-  assert.equal(new Set(catalog.map(font=>font.id)).size,8);
+  assert.equal(catalog.length,16);
+  assert.equal(new Set(catalog.map(font=>font.id)).size,16);
   for(const font of catalog) {
     const bytes=fs.readFileSync(new URL('../ui/assets/fonts/'+font.file,import.meta.url));
     assert.equal(bytes.readUInt32BE(0),0x00010000,font.file);
@@ -45,5 +46,16 @@ test('bundled fonts have reproducible binaries, correct weight, OFL and Spanish 
     assert.match(fs.readFileSync(new URL('../ui/assets/fonts/'+font.license,import.meta.url),'utf8'),/SIL OPEN FONT LICENSE Version 1.1/i);
     assert.match(font.source,/github\.com\/google\/fonts\/tree\/[0-9a-f]{40}\/ofl\//);
     assert.equal(FONTS[font.id].family,font.family);
+  }
+});
+test('only the fonts added in 1.6 match the preview when exporting',()=>{
+  const earlier=['anton','bebasneue','barlowcondensed','poppins','archivoblack','lilitaone','alfaslabone','patuaone'];
+  assert.deepEqual(catalog.filter(font=>!font.matchPreview).map(font=>font.id),earlier);
+});
+test('every design uses a bundled font and changes only font, background and size',()=>{
+  assert.equal(new Set(DESIGNS.map(design=>design.id)).size,DESIGNS.length);
+  for(const {id,style} of DESIGNS) {
+    assert.deepEqual(Object.keys(style).sort(),['font','preset','size'],id);
+    assert(catalog.some(font=>font.id===style.font),id);
   }
 });

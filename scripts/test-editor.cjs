@@ -36,15 +36,33 @@ async function exportVideo(project,mode,captions=sample,font='georgia',style={})
   }
   throw new Error('Exportación demorada: '+mode);
 }
-function frame(file,time) {
+function frame(file,time,width=640,height=360) {
   const pixels=execFileSync(ffmpeg,['-v','error','-ss',String(time),'-i',file,'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','pipe:1'],{windowsHide:true,maxBuffer:1024*1024});
-  let count=0,yellow=0,left=640,right=0,top=360,bottom=0,highlightX=0;
+  let count=0,yellow=0,left=width,right=0,top=height,bottom=0,highlightX=0;
   for(let i=0;i<pixels.length;i+=3){
-    const r=pixels[i],g=pixels[i+1],b=pixels[i+2],x=(i/3)%640,y=Math.floor(i/3/640);
+    const r=pixels[i],g=pixels[i+1],b=pixels[i+2],x=(i/3)%width,y=Math.floor(i/3/width);
     if(r>180&&g>180){count++;left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}
     if(r>180&&g>180&&b<100){yellow++;highlightX+=x;}
   }
   return { count,yellow,left,right,top,bottom,centerX:(left+right)/2,centerY:(top+bottom)/2,highlightX:yellow?highlightX/yellow:0 };
+}
+// The exported text must have the size, position and line spacing of the preview.
+async function matchesPreview(page,font,project,style,width,height) {
+  const size=height*style.size/100,name=font.family+' '+width+'x'+height+' ';
+  const expected=await page.evaluate(async({font,size})=>{
+    const context=document.createElement('canvas').getContext('2d');context.font=font.weight+' '+size+'px "'+font.family+'"';
+    await document.fonts.load(context.font);
+    const box=context.measureText('Hola mundo');
+    return {width:box.actualBoundingBoxLeft+box.actualBoundingBoxRight,height:box.actualBoundingBoxAscent+box.actualBoundingBoxDescent,offset:(box.fontBoundingBoxAscent-box.fontBoundingBoxDescent-box.actualBoundingBoxAscent+box.actualBoundingBoxDescent)/2};
+  },{font,size});
+  for(const lines of [1,3]){
+    const text=Array(lines).fill('Hola mundo').join('\n');
+    const actual=frame(await exportVideo(project,'phrase',[{id:'lines',start:0,end:3,text}],font.id,style),0.4,width,height);
+    const detail=lines+' '+JSON.stringify({actual,expected});
+    assert(Math.abs(actual.right-actual.left-expected.width)<4+expected.width*.03,name+'width '+detail);
+    assert(Math.abs(actual.bottom-actual.top-expected.height-(lines-1)*size*1.1)<4,name+'line spacing '+detail);
+    assert(Math.abs(actual.centerY-height*style.y/100-expected.offset)<3,name+'position '+detail);
+  }
 }
 async function main(){
   await ready;
@@ -58,7 +76,7 @@ async function main(){
   await page.locator('#style-tab').click();
   assert.equal(await page.locator('.caption-word.active').innerText(),'Hola');
   assert.equal(await page.locator('#caption-font').inputValue(),'georgia');
-  assert.equal(await page.locator('#caption-font option').count(),14);
+  assert.equal(await page.locator('#caption-font option').count(),22);
   assert(await page.locator('#word-timing-hint').isHidden());
   const stored=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('subtexto-project-v1')));
   const before=(await stored()).style;
@@ -163,18 +181,25 @@ async function main(){
     assert(loaded,'Web font did not load: '+font.family);
     const rendered=await exportVideo(project,'phrase',sample,font.id);
     assert(frame(rendered,0.4).count>100,font.family);
+    if(font.matchPreview)await matchesPreview(page,font,project,{size:9,x:50,y:35},640,360);
     const pixels=execFileSync(ffmpeg,['-v','error','-ss','0.4','-i',rendered,'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','pipe:1'],{windowsHide:true,maxBuffer:1024*1024});
     shapes.add(createHash('sha256').update(pixels).digest('hex'));
     const folder=fs.readdirSync(path.join(output,'jobs')).map(id=>path.join(output,'jobs',id)).find(dir=>fs.existsSync(path.join(dir,'fonts',font.file)));
     assert(folder,'Export did not receive its font: '+font.family);
-    assert.equal(createHash('sha256').update(fs.readFileSync(path.join(folder,'fonts',font.file))).digest('hex'),font.sha256);
+    const received=fs.readFileSync(path.join(folder,'fonts',font.file)),source=fs.readFileSync(path.join(root,'ui/assets/fonts',font.file));
+    if(font.matchPreview){
+      // Only the Windows ascent and descent may differ from the bundled file.
+      const entry=Array.from({length:source.readUInt16BE(4)},(_,i)=>12+i*16).find(at=>source.toString('latin1',at,at+4)==='OS/2');
+      source.copy(received,source.readUInt32BE(entry+8)+74,source.readUInt32BE(entry+8)+74,source.readUInt32BE(entry+8)+78);
+    }
+    assert.equal(createHash('sha256').update(received).digest('hex'),font.sha256);
   }
   assert.equal(shapes.size,fontCatalog.length,'Font exports fell back to the same face');
-  console.log('PASS: ocho fuentes locales cargan en navegador y producen MP4 distintos usando sus mismos archivos');
+  console.log('PASS: las fuentes locales cargan en navegador y producen MP4 distintos usando sus mismos archivos');
   const pickerBefore=await stored();
   await page.setViewportSize({width:1440,height:1700});await page.locator('#browse-fonts').click();
   await page.evaluate(()=>document.fonts.ready);
-  assert.equal(await page.locator('.font-card').count(),14);
+  assert.equal(await page.locator('.font-card').count(),22);
   await page.locator('#font-sample-text').fill('¡Tu historia merece verse bien!');
   await page.locator('#font-dialog').screenshot({path:path.join(output,'font-comparison.png')});
   assert.deepEqual((await stored()).captions,pickerBefore.captions);
@@ -182,7 +207,7 @@ async function main(){
   await page.locator('.font-card[data-font=lilitaone]').click();
   const picked=await stored();assert.equal(picked.style.font,'lilitaone');
   assert.equal(picked.style.mode,pickerBefore.style.mode);assert.equal(picked.style.x,pickerBefore.style.x);assert.equal(picked.style.y,pickerBefore.style.y);
-  for(const design of ['headline','podcast','social','minimal']){
+  for(const design of ['comic','urban','brush','retro','headline','podcast','social','minimal']){
     await page.locator('[data-design='+design+']').click();
     assert.equal(await page.locator('[data-design='+design+']').getAttribute('aria-pressed'),'true');
     const styled=await stored();assert.deepEqual(styled.captions,pickerBefore.captions);
@@ -209,7 +234,24 @@ async function main(){
   const verticalOutput=await exportVideo({id:verticalStyled.id},'phrase',verticalStyled.captions,verticalStyled.style.font,verticalStyled.style);
   const verticalPixels=execFileSync(ffmpeg,['-v','error','-ss','0.5','-i',verticalOutput,'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','pipe:1'],{windowsHide:true,maxBuffer:1024*1024});
   assert.equal(verticalPixels.length,360*640*3);assert(verticalPixels.filter(channel=>channel>180).length>300);
-  assert.deepEqual(errors,[]);console.log('PASS: arrastre dentro de un video vertical 9:16');
+  for(const font of fontCatalog.filter(font=>font.matchPreview))await matchesPreview(page,font,{id:verticalStyled.id},{size:5,x:50,y:88},360,640);
+  // Each line keeps its text visible over the background of the next one.
+  await page.locator('#transcript-tab').click();await page.getByLabel('Texto del subtítulo 1',{exact:true}).fill('Hola mundo\nHola mundo\nHola mundo');
+  await page.locator('#style-tab').click();await page.mouse.move(5,5);
+  for(const id of ['pacifico','sigmarone','anton']){
+    const font=fontCatalog.find(font=>font.id===id);await page.locator('#caption-font').selectOption(id);
+    await page.evaluate(font=>document.fonts.load(font.weight+' 24px "'+font.family+'"'),font);
+    for(const mode of ['phrase','karaoke']){
+      await page.locator('#caption-mode').selectOption(mode);await page.evaluate(()=>document.activeElement.blur());
+      const shot=path.join(output,'lines-'+id+'-'+mode+'.png');
+      const {width,height}=await page.locator('#caption-overlay').evaluate(node=>({width:node.offsetWidth,height:node.offsetHeight}));
+      await page.locator('#caption-overlay').screenshot({path:shot});
+      const pixels=execFileSync(ffmpeg,['-v','error','-i',shot,'-vf','scale='+width+':'+height,'-f','rawvideo','-pix_fmt','gray','pipe:1'],{windowsHide:true});
+      const text=[0,0,0];pixels.forEach((value,i)=>{if(value>150)text[Math.min(2,Math.floor(Math.floor(i/width)*3/height))]++;});
+      assert(text[2]>50&&text[1]>text[2]*.9,font.family+' '+mode+' hides its own lines: '+text);
+    }
+  }
+  assert.deepEqual(errors,[]);console.log('PASS: arrastre dentro de un video vertical 9:16 y fuentes nuevas iguales en vista previa y MP4');
   console.log('Resultados: '+output);
 }
 main().catch(async error=>{await captureFailure(browser,output,error);console.error(error.stack);process.exitCode=1;}).finally(async()=>{

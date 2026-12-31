@@ -43,7 +43,8 @@ La imagen ilustrativa del ejemplo se generó para Subtexto.
 
 Fuentes de subtítulos incluidas (SIL Open Font License 1.1)
 Anton, Bebas Neue, Barlow Condensed Bold, Poppins Bold, Archivo Black,
-Lilita One, Alfa Slab One y Patua One.
+Lilita One, Alfa Slab One, Patua One, Bangers, Sigmar One, Russo One, Pacifico,
+Caveat Brush, Shrikhand, Black Ops One y Press Start 2P.
 Archivos originales sin modificar, obtenidos de google/fonts, revisión
 d50d12f162efc7bde4ce60f64b03949c56c9f317. Cada familia conserva su copyright
 y licencia OFL en licenses/subtitle-fonts/OFL-<familia>.txt.
