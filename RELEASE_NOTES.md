@@ -1,3 +1,11 @@
+# Próxima versión
+
+- El MP4 muestra los subtítulos con el mismo tamaño, posición, interlineado, saltos de
+  línea y margen del fondo que la vista previa, con todas las fuentes.
+- **Proyectos existentes:** al volver a exportarlos, el texto saldrá con el tamaño que
+  muestra la vista previa, normalmente mayor que en los MP4 anteriores. El texto, los
+  tiempos y el estilo guardados no cambian. Los videos ya exportados tampoco.
+
 # Subtexto 1.5.0
 
 - Biblioteca para crear, abrir, renombrar, duplicar, archivar y restaurar proyectos.

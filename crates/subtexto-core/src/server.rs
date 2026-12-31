@@ -36,6 +36,9 @@ const IMPORT_MARK: &str = "import.partial";
 static PUBLIC: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../ui");
 const BYTE_LIMIT: u64 = 2_000_000_000;
 const JSON_LIMIT: usize = 6_000_000;
+// Exports add the lines of the preview, at most seven bytes for each character
+// (" 1:-17"), to captions that fit in the usual limit.
+const EXPORT_LIMIT: usize = 8 * JSON_LIMIT;
 const CSP: &str = "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; object-src 'none'; base-uri 'none'";
 pub type ShutdownToken = CancellationToken;
 pub type StudioRouter = Router;
@@ -869,7 +872,12 @@ async fn queue_job(
     request: Request,
     operation: Operation,
 ) -> ApiResult<Response> {
-    let bytes = axum::body::to_bytes(request.into_body(), JSON_LIMIT)
+    let limit = if operation == Operation::Export {
+        EXPORT_LIMIT
+    } else {
+        JSON_LIMIT
+    };
+    let bytes = axum::body::to_bytes(request.into_body(), limit)
         .await
         .map_err(|_| {
             error(
@@ -1618,6 +1626,31 @@ mod tests {
         assert_eq!(&bytes[..], br#"{"cancelled":false}"#);
         assert!(!control.cancel.is_cancelled());
         studio.shutdown.cancel();
+    }
+
+    #[tokio::test]
+    async fn export_accepts_every_project_that_can_be_saved_plus_its_lines() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = test_studio(&temp).await.router();
+        // As many characters as the usual limit allows, one line each.
+        let text = "palabra ".repeat(62) + "cuat";
+        let captions: Vec<_> = (0..10_200)
+            .map(|_| json!({"start":0,"end":1,"text":text,"lines":"1:-17 ".repeat(500)}))
+            .collect();
+        let body = json!({"captions":captions,"style":{}}).to_string();
+        assert!(body.len() > 5 * JSON_LIMIT && body.len() < EXPORT_LIMIT);
+        for (action, status) in [
+            ("export", StatusCode::UNPROCESSABLE_ENTITY),
+            ("transcribe", StatusCode::PAYLOAD_TOO_LARGE),
+        ] {
+            let uri = format!("/api/projects/{}/{action}", Uuid::new_v4());
+            let response = app
+                .clone()
+                .oneshot(local_request("POST", uri, Body::from(body.clone())))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status, "{action}");
+        }
     }
 
     #[tokio::test]

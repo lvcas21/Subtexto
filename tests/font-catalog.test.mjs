@@ -48,10 +48,6 @@ test('bundled fonts have reproducible binaries, correct weight, OFL and Spanish 
     assert.equal(FONTS[font.id].family,font.family);
   }
 });
-test('only the fonts added in 1.6 match the preview when exporting',()=>{
-  const earlier=['anton','bebasneue','barlowcondensed','poppins','archivoblack','lilitaone','alfaslabone','patuaone'];
-  assert.deepEqual(catalog.filter(font=>!font.matchPreview).map(font=>font.id),earlier);
-});
 test('every design uses a bundled font and changes only font, background and size',()=>{
   assert.equal(new Set(DESIGNS.map(design=>design.id)).size,DESIGNS.length);
   for(const {id,style} of DESIGNS) {
