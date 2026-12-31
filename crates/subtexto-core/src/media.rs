@@ -62,6 +62,13 @@ impl Control {
     pub async fn label(&self, value: &str) {
         self.view.write().await.label = value.into();
     }
+
+    /// Starts a stage whose progress is unknown until its process reports it.
+    pub async fn stage(&self, value: &str) {
+        let mut view = self.view.write().await;
+        view.label = value.into();
+        view.progress = None;
+    }
 }
 
 impl Runtime {
@@ -199,7 +206,7 @@ impl Runtime {
         let output = output_task.await??;
         let error = error_task.await??;
         if !status.success() {
-            bail!("{name}: {}", error.trim())
+            bail!("{name}: {}", diagnostic(&error))
         }
         Ok(output)
     }
@@ -421,9 +428,21 @@ impl Runtime {
         })
     }
 
-    pub async fn proxy(&self, media: &Media, source: &Path, output: &Path) -> Result<()> {
+    pub async fn proxy(
+        &self,
+        media: &Media,
+        source: &Path,
+        output: &Path,
+        control: &Control,
+    ) -> Result<()> {
+        let converting = Control {
+            duration: media.duration,
+            ..control.clone()
+        };
         let mut args = input_args(media, source);
         args.extend(strings(&[
+            "-progress",
+            "pipe:2",
             "-vf",
             "scale=w=1280:h=720:force_original_aspect_ratio=decrease:force_divisible_by=2",
             "-c:v",
@@ -440,7 +459,7 @@ impl Runtime {
             "+faststart",
             &output.to_string_lossy(),
         ]));
-        self.run("ffmpeg", &args, None, None).await?;
+        self.run("ffmpeg", &args, None, Some(&converting)).await?;
         Ok(())
     }
 
@@ -655,6 +674,21 @@ impl Runtime {
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|s| (*s).into()).collect()
 }
+/// Drops the `key=value` lines of `-progress` so errors only keep the diagnostic.
+fn diagnostic(output: &str) -> String {
+    output
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            !line.is_empty()
+                && !line.split_once('=').is_some_and(|(key, _)| {
+                    key.chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+                })
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 fn number(value: &Value) -> Option<f64> {
     value.as_f64().or_else(|| value.as_str()?.parse().ok())
 }
@@ -673,4 +707,17 @@ fn input_args(media: &Media, source: &Path) -> Vec<String> {
         args.extend(strings(&["-map", &format!("0:{index}")]));
     }
     args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_errors_omit_progress_reports() {
+        assert_eq!(
+            diagnostic("frame=12\nout_time_us=400000\nprogress=continue\n[h264 @ 0x1] Invalid data: size=0\nprogress=end\n"),
+            "[h264 @ 0x1] Invalid data: size=0"
+        );
+    }
 }

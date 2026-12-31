@@ -31,6 +31,8 @@ use tokio::{
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
 use uuid::Uuid;
 
+/// Present in a project folder until its import has been saved.
+const IMPORT_MARK: &str = "import.partial";
 static PUBLIC: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../ui");
 const BYTE_LIMIT: u64 = 2_000_000_000;
 const JSON_LIMIT: usize = 6_000_000;
@@ -96,6 +98,7 @@ pub struct Studio {
     runtime: Runtime,
     jobs: RwLock<HashMap<String, Arc<Job>>>,
     imports: Arc<Semaphore>,
+    active_imports: RwLock<HashMap<String, Control>>,
     processing: Arc<Semaphore>,
     pub shutdown: CancellationToken,
     host: String,
@@ -151,10 +154,12 @@ impl Studio {
             runtime,
             jobs: RwLock::new(HashMap::new()),
             imports: Arc::new(Semaphore::new(2)),
+            active_imports: RwLock::new(HashMap::new()),
             processing: Arc::new(Semaphore::new(2)),
             shutdown,
             host,
         });
+        studio.discard_interrupted_imports().await;
         studio.sweep().await;
         let weak = Arc::downgrade(&studio);
         let shutdown = studio.shutdown.clone();
@@ -175,6 +180,10 @@ impl Studio {
                 get(|| async { Json(json!({"ready":true,"local":true,"windowsDownload":false})) }),
             )
             .route("/api/projects", get(project_list).post(import_project))
+            .route(
+                "/api/imports/{id}",
+                get(import_status).delete(cancel_import),
+            )
             .route("/api/library", get(library).post(create_project))
             .route("/api/library/{id}", patch(manage_project))
             .route("/api/library/{id}/duplicate", post(duplicate_project))
@@ -230,6 +239,28 @@ impl Studio {
 
     async fn get_job(&self, id: &str) -> ApiResult<Arc<Job>> {
         self.jobs.read().await.get(id).cloned().ok_or_else(missing)
+    }
+
+    /// Closing the application can end the process before an import cleans up.
+    /// Runs only at startup, when no import is active.
+    async fn discard_interrupted_imports(&self) {
+        let Ok(mut entries) = fs::read_dir(self.storage.join("projects")).await else {
+            return;
+        };
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let directory = entry.path();
+            let mark = directory.join(IMPORT_MARK);
+            if Uuid::parse_str(&entry.file_name().to_string_lossy()).is_err()
+                || !fs::try_exists(&mark).await.unwrap_or(false)
+            {
+                continue;
+            }
+            match fs::try_exists(directory.join("project.json")).await {
+                Ok(true) => drop(fs::remove_file(mark).await),
+                Ok(false) => drop(discard_import(&directory).await),
+                Err(_) => {}
+            }
+        }
     }
 
     async fn sweep(&self) {
@@ -540,7 +571,102 @@ async fn import_project(
     Query(query): Query<HashMap<String, String>>,
     request: Request,
 ) -> ApiResult<Response> {
-    let _guard = studio.mutations.lock().await;
+    let control = Control {
+        cancel: studio.shutdown.child_token(),
+        view: Arc::new(RwLock::new(JobView {
+            project_id: query.get("projectId").cloned().unwrap_or_default(),
+            state: "running".into(),
+            label: "Copiando el video…".into(),
+            progress: None,
+            result: Value::Null,
+            error: None,
+            download: false,
+        })),
+        duration: 1.,
+    };
+    let import_id = query.get("importId").cloned();
+    if let Some(id) = &import_id {
+        let mut active = studio.active_imports.write().await;
+        if Uuid::parse_str(id).is_err() || active.contains_key(id) {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "Esta importación ya está en curso.",
+            ));
+        }
+        active.insert(id.clone(), control.clone());
+    }
+    // Closing or reloading the window drops this handler. The import runs apart
+    // so that it always removes its partial files after being cancelled.
+    let _abandoned = control.cancel.clone().drop_guard();
+    tokio::spawn(async move {
+        let result = run_import(&studio, &query, request, &control).await;
+        if let Some(id) = &import_id {
+            studio.active_imports.write().await.remove(id);
+        }
+        if result.is_err() && control.cancel.is_cancelled() {
+            return Err(import_cancelled());
+        }
+        result
+    })
+    .await
+    .map_err(anyhow::Error::from)?
+}
+
+/// Removes the mark last: a converter that outlived the application may still
+/// hold a file, and the next startup has to be able to try again.
+async fn discard_import(directory: &Path) -> std::io::Result<()> {
+    let mut entries = fs::read_dir(directory).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        if entry.file_name() == IMPORT_MARK {
+            continue;
+        }
+        if entry.file_type().await?.is_dir() {
+            fs::remove_dir_all(entry.path()).await?;
+        } else {
+            fs::remove_file(entry.path()).await?;
+        }
+    }
+    fs::remove_dir_all(directory).await
+}
+
+fn import_cancelled() -> ApiError {
+    error(StatusCode::CONFLICT, "La importación se canceló.")
+}
+
+async fn import_status(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+) -> ApiResult<Json<JobView>> {
+    let active = studio.active_imports.read().await;
+    let view = active.get(&id).ok_or_else(missing)?.view.read().await;
+    Ok(Json(view.clone()))
+}
+
+/// Answers whether the import was stopped. Once it is being saved it finishes.
+async fn cancel_import(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+) -> ApiResult<Json<Value>> {
+    let active = studio.active_imports.read().await;
+    let control = active.get(&id).ok_or_else(missing)?;
+    let view = control.view.write().await;
+    let cancelled = view.state == "running";
+    if cancelled {
+        control.cancel.cancel();
+    }
+    Ok(Json(json!({"cancelled":cancelled})))
+}
+
+async fn run_import(
+    studio: &Arc<Studio>,
+    query: &HashMap<String, String>,
+    request: Request,
+    control: &Control,
+) -> ApiResult<Response> {
+    let _guard = tokio::select! {
+        guard = studio.mutations.lock() => guard,
+        _ = control.cancel.cancelled() => return Err(import_cancelled()),
+    };
     if request
         .headers()
         .get(header::CONTENT_TYPE)
@@ -571,7 +697,7 @@ async fn import_project(
         )
     })?;
     let target = if let Some(id) = query.get("projectId") {
-        ensure_idle(&studio, id).await?;
+        ensure_idle(studio, id).await?;
         let document = studio.documents.load(id).await.map_err(document_error)?;
         if document["archived"] == true || document["deleted"] == true {
             return Err(error(
@@ -594,12 +720,22 @@ async fn import_project(
     let id = Uuid::new_v4().to_string();
     let directory = studio.storage.join("projects").join(&id);
     fs::create_dir(&directory).await?;
+    let runtime = Runtime {
+        root: studio.runtime.root.clone(),
+        shutdown: control.cancel.clone(),
+    };
     let operation = async {
+        fs::write(directory.join(IMPORT_MARK), b"").await?;
         let source = directory.join("source.media");
         let mut file = fs::File::create(&source).await?;
         let mut uploaded = 0_u64;
         let mut stream = request.into_body().into_data_stream();
-        while let Some(chunk) = stream.next().await {
+        loop {
+            let chunk = tokio::select! {
+                chunk = stream.next() => chunk,
+                _ = control.cancel.cancelled() => return Err(import_cancelled()),
+            };
+            let Some(chunk) = chunk else { break };
             let chunk = chunk.map_err(|_| error(StatusCode::BAD_REQUEST, "La transferencia del video se interrumpió."))?;
             uploaded += chunk.len() as u64;
             if uploaded > BYTE_LIMIT { return Err(error(StatusCode::PAYLOAD_TOO_LARGE, "El tamaño máximo por video es de 2 GB.")) }
@@ -607,10 +743,22 @@ async fn import_project(
         }
         file.flush().await?;
         drop(file);
-        let media = studio.runtime.probe(&source).await?;
+        control.stage("Analizando el video…").await;
+        let media = runtime.probe(&source).await.map_err(|cause| {
+            // The diagnostic of ffprobe only names the internal copy of the file.
+            if cause.to_string().starts_with("ffprobe: ") {
+                error(StatusCode::UNPROCESSABLE_ENTITY, "No se pudo leer el video. Comprueba que el archivo no esté dañado y que sea un video.")
+            } else {
+                ApiError::from(cause)
+            }
+        })?;
         let preview = if media.browser_ready { "source.media" } else { "preview.mp4" };
-        if !media.browser_ready { studio.runtime.proxy(&media, &source, &directory.join(preview)).await?; }
-        let visuals = studio.runtime.visuals(&media, &source, &directory).await?;
+        if !media.browser_ready {
+            control.stage("Convirtiendo el video para la vista previa…").await;
+            runtime.proxy(&media, &source, &directory.join(preview), control).await?;
+        }
+        control.stage("Creando las miniaturas y la forma de onda…").await;
+        let visuals = runtime.visuals(&media, &source, &directory).await?;
         let mut value = serde_json::to_value(&media).map_err(anyhow::Error::from)?;
         let object = value.as_object_mut().unwrap();
         object.extend(visuals.as_object().unwrap().clone());
@@ -625,6 +773,14 @@ async fn import_project(
             }
             value["original"] = json!({"id":previous_id,"name":previous["name"],"captions":document["captions"],"empty":previous["empty"] == true});
         }
+        {
+            // Shares the lock with cancel_import: from here on it always finishes.
+            let mut view = control.view.write().await;
+            if control.cancel.is_cancelled() { return Err(import_cancelled()) }
+            view.state = "saving".into();
+            view.label = "Guardando el proyecto…".into();
+            view.progress = None;
+        }
         fs::write(directory.join("project.json"), serde_json::to_vec(&value).map_err(anyhow::Error::from)?).await?;
         if let Some(mut document) = target.clone() {
             document["mediaId"] = json!(id);
@@ -635,6 +791,7 @@ async fn import_project(
             }
             studio.documents.save(document["projectId"].as_str().unwrap(), &document).await.map_err(document_error)?;
         }
+        let _ = fs::remove_file(directory.join(IMPORT_MARK)).await;
         Ok::<_, ApiError>((StatusCode::CREATED, Json(public_project(value))).into_response())
     }.await;
     if operation.is_err() {
@@ -1275,6 +1432,191 @@ mod tests {
         );
         drop(guard);
         assert_eq!(response.await.unwrap().status(), StatusCode::OK);
+        studio.shutdown.cancel();
+    }
+
+    async fn test_studio(temp: &tempfile::TempDir) -> Arc<Studio> {
+        Studio::new(
+            Config {
+                storage: temp.path().into(),
+                runtime: temp.path().into(),
+            },
+            "127.0.0.1:3000".into(),
+        )
+        .await
+        .unwrap()
+    }
+
+    fn local_request(method: &str, uri: String, body: Body) -> Request {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("host", "127.0.0.1:3000")
+            .header("content-type", "application/octet-stream")
+            .body(body)
+            .unwrap()
+    }
+
+    /// An upload that sends its first bytes and then never finishes.
+    fn stalled_upload() -> Body {
+        let first = futures_util::stream::once(async { Ok::<_, std::io::Error>("video") });
+        Body::from_stream(first.chain(futures_util::stream::pending()))
+    }
+
+    fn stored_projects(temp: &tempfile::TempDir) -> usize {
+        std::fs::read_dir(temp.path().join("projects"))
+            .unwrap()
+            .count()
+    }
+
+    async fn until(mut condition: impl FnMut() -> bool) {
+        for _ in 0..200 {
+            if condition() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("condition was not reached");
+    }
+
+    #[tokio::test]
+    async fn cancelled_import_removes_its_files_and_releases_the_projects() {
+        let temp = tempfile::tempdir().unwrap();
+        let studio = test_studio(&temp).await;
+        let app = studio.router();
+        let id = Uuid::new_v4();
+        let import = tokio::spawn(app.clone().oneshot(local_request(
+            "POST",
+            format!("/api/projects?name=A.mp4&importId={id}"),
+            stalled_upload(),
+        )));
+        until(|| stored_projects(&temp) == 1).await;
+        let status = || local_request("GET", format!("/api/imports/{id}"), Body::empty());
+        let response = app.clone().oneshot(status()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let view: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(view["label"], "Copiando el video…");
+        assert_eq!(view["progress"], Value::Null);
+
+        let repeated = local_request(
+            "POST",
+            format!("/api/projects?name=A.mp4&importId={id}"),
+            Body::empty(),
+        );
+        let repeated = app.clone().oneshot(repeated).await.unwrap();
+        assert_eq!(repeated.status(), StatusCode::CONFLICT);
+
+        let cancel = local_request("DELETE", format!("/api/imports/{id}"), Body::empty());
+        let cancel = app.clone().oneshot(cancel).await.unwrap();
+        let bytes = axum::body::to_bytes(cancel.into_body(), 4096)
+            .await
+            .unwrap();
+        assert_eq!(&bytes[..], br#"{"cancelled":true}"#);
+        let response = import.await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(stored_projects(&temp), 0);
+        assert!(studio.mutations.try_lock().is_ok());
+        let response = app.oneshot(status()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        studio.shutdown.cancel();
+    }
+
+    #[tokio::test]
+    async fn abandoned_import_removes_its_files_and_releases_the_projects() {
+        let temp = tempfile::tempdir().unwrap();
+        let studio = test_studio(&temp).await;
+        let import = tokio::spawn(studio.router().oneshot(local_request(
+            "POST",
+            format!("/api/projects?name=A.mp4&importId={}", Uuid::new_v4()),
+            stalled_upload(),
+        )));
+        until(|| stored_projects(&temp) == 1).await;
+        import.abort();
+        until(|| stored_projects(&temp) == 0 && studio.mutations.try_lock().is_ok()).await;
+        assert!(studio.active_imports.read().await.is_empty());
+        studio.shutdown.cancel();
+    }
+
+    #[tokio::test]
+    async fn startup_removes_only_imports_that_never_became_projects() {
+        let temp = tempfile::tempdir().unwrap();
+        let projects = temp.path().join("projects");
+        let folder = |files: &[&str]| {
+            let directory = projects.join(Uuid::new_v4().to_string());
+            std::fs::create_dir_all(&directory).unwrap();
+            for name in files {
+                std::fs::write(directory.join(name), "{}").unwrap();
+            }
+            directory
+        };
+        let interrupted = folder(&["import.partial", "source.media", "preview.mp4"]);
+        let saved = folder(&["import.partial", "source.media", "project.json"]);
+        let unmarked = folder(&["source.media"]);
+        let studio = test_studio(&temp).await;
+        assert!(!interrupted.exists());
+        assert!(saved.join("source.media").exists());
+        assert!(!saved.join("import.partial").exists());
+        assert!(unmarked.join("source.media").exists());
+        studio.shutdown.cancel();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn interrupted_import_in_use_is_removed_by_a_later_startup() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp
+            .path()
+            .join("projects")
+            .join(Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&directory).unwrap();
+        for name in ["import.partial", "preview.mp4", "source.media"] {
+            std::fs::write(directory.join(name), "{}").unwrap();
+        }
+        let in_use = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(directory.join("preview.mp4"))
+            .unwrap();
+        test_studio(&temp).await.shutdown.cancel();
+        assert!(directory.join("import.partial").exists());
+        drop(in_use);
+        test_studio(&temp).await.shutdown.cancel();
+        assert!(!directory.exists());
+    }
+
+    #[tokio::test]
+    async fn import_being_saved_can_no_longer_be_cancelled() {
+        let temp = tempfile::tempdir().unwrap();
+        let studio = test_studio(&temp).await;
+        let control = Control {
+            cancel: CancellationToken::new(),
+            view: Arc::new(RwLock::new(JobView {
+                project_id: String::new(),
+                state: "saving".into(),
+                label: String::new(),
+                progress: None,
+                result: Value::Null,
+                error: None,
+                download: false,
+            })),
+            duration: 1.,
+        };
+        studio
+            .active_imports
+            .write()
+            .await
+            .insert("saving".into(), control.clone());
+        let cancel = local_request("DELETE", "/api/imports/saving".into(), Body::empty());
+        let response = studio.router().oneshot(cancel).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        assert_eq!(&bytes[..], br#"{"cancelled":false}"#);
+        assert!(!control.cancel.is_cancelled());
         studio.shutdown.cancel();
     }
 

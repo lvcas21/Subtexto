@@ -28,6 +28,9 @@ la relación original. La restauración selecciona de nuevo los medios anteriore
 - Ante un conflicto se prioriza el disco y se conserva el borrador en una entrada
   subtexto-conflict-v2 del almacenamiento del navegador. Un fallo de apertura conserva
   el borrador pendiente en subtexto-recovery-v2 antes de mostrar el ejemplo.
+- Una importación en curso marca su carpeta con import.partial hasta quedar guardada.
+  Al iniciar se eliminan solo las carpetas con esa marca y sin project.json, que
+  corresponden a importaciones interrumpidas al cerrar la aplicación.
 
 ## Migración
 

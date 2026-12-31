@@ -34,6 +34,7 @@ Usar los scripts de Node: localizan el Rust incluido en `.tools`, que no está e
 | Rust | `node scripts/cargo.cjs clippy --workspace --all-targets --locked -- -D warnings` y `node scripts/cargo.cjs test --workspace --locked` |
 | Editor o exportación | `npm run test:ui` |
 | Silencios | `npm run test:silence` |
+| Importación, progreso o errores | `npm run test:progress` |
 | Proyectos o guardado | `npm run test:projects` |
 | Actualizaciones | `npm run test:updates` |
 | Transcripción o medios | `npm run test:media` (no se ejecuta en CI) |
