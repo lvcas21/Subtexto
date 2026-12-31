@@ -86,9 +86,9 @@ eso Subtexto ejecuta Whisper desde esa carpeta y solo le pasa el nombre del arch
 El vocabulario de Turbo tiene 1476 tokens que contienen solo parte de una letra. Una letra
 se puede repartir entonces entre dos tokens, o entre dos frases si el modelo pone una
 marca de tiempo en medio. El corte por longitud no la parte, porque con `-sow` solo se
-hace antes de un espacio. Subtexto completa esas letras y conserva sus tiempos. No se
-observó en las muestras de esta página. Cualquier otro byte no válido se trata como un
-archivo dañado.
+hace antes de un espacio. Subtexto completa esas letras, en la frase donde empiezan, y
+conserva sus tiempos. No se observó en las muestras de esta página. Cualquier otro byte
+no válido se trata como un archivo dañado.
 
 ## Repetir la medición
 

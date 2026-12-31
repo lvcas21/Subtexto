@@ -232,17 +232,38 @@ impl Offsets {
 
 const DAMAGED: &str = "Whisper devolvió una transcripción dañada. Vuelve a generar los subtítulos.";
 
-/// Reads texts in order, completing each letter in the one that has its last byte.
+/// Reads texts in order. A letter split inside a phrase is completed in the text that
+/// has its last byte, and one split between phrases in the phrase where it starts.
 #[derive(Default)]
 struct Letters {
     /// First bytes of a letter that continues in the next text.
     pending: Vec<u8>,
+    /// Phrase where that letter starts.
+    phrase: usize,
     /// Bytes read that were not valid UTF-8 where they were written.
     loose: usize,
 }
 impl Letters {
-    fn read(&mut self, Bytes(bytes): &Bytes) -> Result<String> {
+    /// Returns the letter that completes the phrase `self.phrase` had when called, if
+    /// it is an earlier one, and the text that belongs to this phrase.
+    fn read(&mut self, Bytes(bytes): &Bytes, phrase: usize) -> Result<(String, String)> {
         self.loose += loose_bytes(bytes);
+        let starting = self.pending.is_empty();
+        let end = if starting || self.phrase == phrase {
+            0
+        } else {
+            let continues = |byte: &&u8| (0x80..0xc0).contains(*byte);
+            bytes.iter().take_while(continues).count()
+        };
+        let letter = self.join(&bytes[..end])?;
+        let text = self.join(&bytes[end..])?;
+        if starting || !letter.is_empty() || !text.is_empty() {
+            self.phrase = phrase;
+        }
+        Ok((letter, text))
+    }
+
+    fn join(&mut self, bytes: &[u8]) -> Result<String> {
         self.pending.extend(bytes);
         let whole = match std::str::from_utf8(&self.pending) {
             Ok(text) => text.len(),
@@ -287,12 +308,16 @@ fn read_phrases(json: &[u8]) -> Result<Vec<Phrase>> {
     // A phrase ends where the model places a mark, which can also be inside a letter.
     let (mut texts, mut tokens) = (Letters::default(), Letters::default());
     let mut since = None;
-    let mut phrases = Vec::new();
+    let mut phrases: Vec<Phrase> = Vec::new();
     for segment in segments {
         let Some(text) = &segment.text else {
             continue;
         };
-        let text = texts.read(text)?;
+        let earlier = texts.phrase;
+        let (letter, text) = texts.read(text, phrases.len())?;
+        if !letter.is_empty() {
+            phrases[earlier].text.push_str(&letter);
+        }
         let mut spoken = Vec::new();
         for token in segment.tokens.iter().flatten() {
             if token.id.is_some_and(|id| id >= 50257) {
@@ -305,7 +330,19 @@ fn read_phrases(json: &[u8]) -> Result<Vec<Phrase>> {
                 continue;
             }
             let offsets = Offsets::read(&token.offsets);
-            let text = tokens.read(bytes)?;
+            let earlier = tokens.phrase;
+            let (letter, text) = tokens.read(bytes, phrases.len())?;
+            if let Some(token) = phrases
+                .get_mut(earlier)
+                .filter(|_| !letter.is_empty())
+                .and_then(|phrase| phrase.tokens.last_mut())
+            {
+                let started = since.take();
+                if token.text.is_empty() {
+                    token.since = started;
+                }
+                token.text.push_str(&letter);
+            }
             spoken.push(Spoken {
                 offsets,
                 since: if text.is_empty() { None } else { since.take() },
@@ -708,7 +745,7 @@ mod tests {
     }
 
     #[test]
-    fn letters_split_between_phrases_are_completed_in_the_second_one() {
+    fn letters_split_between_phrases_are_completed_where_they_start() {
         let json = transcript(&[
             phrase(0, b" un avi\xc3", &[b" un", b" avi", b"\xc3"]),
             phrase(1000, b"\xb3n \xf0", &[b"\xb3", b"n", b" \xf0"]),
@@ -727,10 +764,34 @@ mod tests {
         assert_eq!(
             read,
             [
-                ("un avi", vec![("un", 0., 0.1), ("avi", 0.1, 0.2)]),
-                ("ón", vec![("ón", 1., 1.2)]),
-                ("😀 fin", vec![("😀", 3., 3.2), ("fin", 3.2, 3.3)]),
+                ("un avió", vec![("un", 0., 0.1), ("avió", 0.1, 0.3)]),
+                ("n 😀", vec![("n", 1.1, 1.2), ("😀", 1.2, 1.3)]),
+                ("fin", vec![("fin", 3.2, 3.3)]),
             ]
+        );
+        // The second phrase can be too short to keep.
+        let json = transcript(&[
+            phrase(0, b" lo envi\xc3", &[b" lo", b" envi", b"\xc3"]),
+            phrase(1000, b"\xb3", &[b"\xb3"]),
+        ]);
+        let captions = read_whisper(&json, 1.005).unwrap();
+        assert_eq!(captions.len(), 1);
+        assert_eq!(captions[0].text, "lo envió");
+        assert_eq!(captions[0].words[1].text, "envió");
+        assert_eq!(
+            (captions[0].words[1].start, captions[0].words[1].end),
+            (0.1, 0.3)
+        );
+        // A letter alone keeps the time of its first byte.
+        let json = transcript(&[
+            phrase(0, b" a \xf0\x9f", &[b" a ", b"\xf0", b"\x9f"]),
+            phrase(1000, b"\x98\x80", &[b"\x98\x80"]),
+        ]);
+        let captions = read_whisper(&json, 2.).unwrap();
+        assert_eq!(captions.len(), 1);
+        assert_eq!(
+            (captions[0].words[1].start, captions[0].words[1].end),
+            (0.1, 0.3)
         );
     }
 
