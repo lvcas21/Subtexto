@@ -377,6 +377,36 @@ async function dataSafety(file){
   assert.equal(JSON.parse(await pending()).captions[0].text,'Más reciente');
   assert.deepEqual(errors,[]);
   console.log('PASS: un resultado antiguo no se ofrece sobre otro más reciente ya guardado');
+
+  // The same project in two windows: a slow save here ends after the other one left a newer result.
+  const f=await upload('Ventanas.mp4');await put(f,{captions:cue('Disco F')});await page.reload();await openCard(page,f);
+  const left=()=>page.evaluate(id=>JSON.parse(localStorage.getItem('subtexto-transcription-result:'+id))?.captions[0].text,f);
+  const other=await context.newPage();other.on('pageerror',error=>errors.push(error.message));
+  let finished=false;
+  await other.route('**/api/projects/*/transcribe',route=>route.fulfill({json:{id:'otra'}}));
+  await other.route('**/api/jobs/otra',route=>route.fulfill({json:{state:finished?'done':'running',label:'Reconociendo…',progress:30,result:finished?[{start:0,end:1,text:'Más reciente'}]:null}}));
+  await other.goto(origin);await openCard(other,f);await other.locator('#generate').click();await other.locator('#confirm-generate').click();
+  await other.waitForFunction(()=>!document.getElementById('cancel-task').disabled);await enterProjects(other);
+  await transcribe();
+  let confirmSave,reachedDisk;const slow=new Promise(resolve=>{confirmSave=resolve;}),savedLate=new Promise(resolve=>{reachedDisk=resolve;});
+  await page.route('**/api/projects/*/editor',async route=>{if(route.request().method()!=='PUT')return route.continue();const response=await route.fetch();reachedDisk();await slow;await route.fulfill({response});});
+  done=true;await savedLate;assert.equal(await left(),'Voz');
+  finished=true;await other.waitForFunction(()=>document.getElementById('toast').textContent.includes('Su resultado está disponible'));await other.close();
+  assert.equal(await left(),'Más reciente');confirmSave();await clean(f);await allowPut();
+  assert.equal((await editor(f)).captions[0].text,'Voz');assert.equal(await left(),'Más reciente','resultado de la otra ventana');
+  // Accepted here, it is the one being saved: a newer one left before the retry stays too.
+  await enterProjects(page);await failPut();page.once('dialog',dialog=>dialog.accept());await openCard(page,f);await retry.waitFor();
+  assert.equal(await text().inputValue(),'Más reciente');assert.equal(await left(),'Más reciente');
+  await page.evaluate(([id,captions])=>localStorage.setItem('subtexto-transcription-result:'+id,JSON.stringify({projectId:id,captions})),[f,cue('El último')]);
+  await allowPut();await retry.click();await clean(f);
+  assert.equal((await editor(f)).captions[0].text,'Más reciente');assert.equal(await left(),'El último','resultado posterior al aceptado');
+  // Without another window, what was saved is forgotten and not offered again after reloading.
+  await enterProjects(page);page.once('dialog',dialog=>dialog.accept());await openCard(page,f);await clean(f);
+  assert.equal((await editor(f)).captions[0].text,'El último');assert.equal(await left(),undefined);
+  let offers=0;page.on('dialog',dialog=>{offers++;return dialog.dismiss();});
+  await page.reload();await openCard(page,f);await ready(page,f);assert.equal(await text().inputValue(),'El último');assert.equal(offers,0);
+  assert.deepEqual(errors,[]);
+  console.log('PASS: confirmar un guardado no retira el resultado más reciente de otra ventana');
 }
 
 async function main(){
