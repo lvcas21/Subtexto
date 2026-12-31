@@ -5,8 +5,6 @@
 - **Proyectos existentes:** al volver a exportarlos, el texto saldrá con el tamaño que
   muestra la vista previa, normalmente mayor que en los MP4 anteriores. El texto, los
   tiempos y el estilo guardados no cambian. Los videos ya exportados tampoco.
-- En la vista previa con fondo, las líneas largas quedan centradas. Alguna palabra que
-  cabía justa puede pasar a otra línea.
 
 # Subtexto 1.5.0
 

@@ -16,10 +16,17 @@ pub struct Caption {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<Word>,
-    /// Characters that start an automatic line in the preview. Only exports send
-    /// them; projects never store them.
+    /// Lines of the preview. Only exports send them; projects never store them.
     #[serde(skip)]
-    pub breaks: Option<Vec<usize>>,
+    pub lines: Option<Vec<LineStart>>,
+}
+
+/// First character of one preview line and how far from the center the browser
+/// draws it, in hundredths of the font size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineStart {
+    pub at: usize,
+    pub shift: i32,
 }
 
 #[derive(Clone, Debug)]
@@ -98,6 +105,39 @@ fn valid_words(words: &[Word], text: &str) -> bool {
     true
 }
 
+/// Reads `characters[:shift]` for each preview line. Anything that does not fit
+/// the text is ignored, so libass wraps that caption as if it had no lines.
+fn preview_lines(value: &Value, text: &str) -> Option<Vec<LineStart>> {
+    let mut lines = Vec::new();
+    let mut at = 0_usize;
+    for part in value.as_str()?.split(' ') {
+        let (length, shift) = part.split_once(':').unwrap_or((part, "0"));
+        let length: usize = length.parse().ok().filter(|length| *length > 0)?;
+        let shift: i32 = shift.parse().ok().filter(|v: &i32| v.abs() <= 100)?;
+        lines.push(LineStart { at, shift });
+        at = at.checked_add(length)?;
+    }
+    let mut starts = lines.iter().peekable();
+    let (mut total, mut newline) = (0, false);
+    for letter in text.chars() {
+        let starting = starts.next_if(|line| line.at == total).is_some();
+        if starting && collapsible(letter) {
+            return None;
+        }
+        // A manual line break always starts a line.
+        newline = !starting && (newline || letter == '\n');
+        if newline && !letter.is_whitespace() {
+            return None;
+        }
+        total += 1;
+    }
+    (total == at).then_some(lines)
+}
+/// Spaces that the browser joins into one and drops at the edges of a line.
+fn collapsible(letter: char) -> bool {
+    matches!(letter, ' ' | '\t' | '\n' | '\r')
+}
+
 pub fn normalize_captions(value: &Value, duration: f64) -> Result<Vec<Caption>> {
     let Some(entries) = value.as_array() else {
         bail!("La lista de subtítulos no es válida.")
@@ -119,6 +159,7 @@ pub fn normalize_captions(value: &Value, duration: f64) -> Result<Vec<Caption>> 
         }
         let start = start.clamp(0., duration);
         let end = end.clamp(start, duration);
+        let lines = preview_lines(&entry["lines"], text.trim());
         let text: String = text.trim().chars().take(500).collect();
         if text.is_empty() || end - start < 0.01 {
             continue;
@@ -133,7 +174,7 @@ pub fn normalize_captions(value: &Value, duration: f64) -> Result<Vec<Caption>> 
             end,
             text,
             words,
-            breaks: serde_json::from_value(entry["breaks"].clone()).unwrap_or_default(),
+            lines,
         });
     }
     captions.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.end.total_cmp(&b.end)));
@@ -280,50 +321,85 @@ fn ass_color(color: &str) -> String {
     format!("{}{}{}", &color[5..7], &color[3..5], &color[1..3]).to_ascii_uppercase()
 }
 
-/// Visible lines as `(word index, text)`. A long word can continue on the next line.
-fn caption_lines(caption: &Caption) -> Vec<Vec<(usize, String)>> {
-    let breaks = caption.breaks.as_deref().unwrap_or_default();
-    let mut lines: Vec<Vec<(usize, String)>> = vec![Vec::new()];
-    let (mut words, mut inside) = (0, false);
+#[derive(Clone, Default)]
+struct Line {
+    /// Hundredths of the font size, as in `LineStart`.
+    shift: i32,
+    /// Text with the index of its word, or `None` for the spaces between words.
+    pieces: Vec<(Option<usize>, String)>,
+}
+/// Visible lines. A long word can continue on the next one.
+fn caption_lines(caption: &Caption) -> Vec<Line> {
+    let mut starts = caption.lines.iter().flatten().peekable();
+    let mut lines = vec![Line::default()];
+    let (mut words, mut inside, mut space) = (0, false, false);
     let mut chars = caption.text.chars().enumerate().peekable();
     while let Some((at, letter)) = chars.next() {
-        if letter.is_whitespace() {
-            inside = false;
+        let start = starts.next_if(|line| line.at == at);
+        if collapsible(letter) {
+            (inside, space) = (false, true);
             let next = chars.peek().map(|(_, next)| *next);
             if letter == '\n' || (letter == '\r' && next != Some('\n')) {
-                lines.push(Vec::new());
+                lines.push(Line::default());
             }
             continue;
         }
-        let wrapped = breaks.contains(&at) && !lines[lines.len() - 1].is_empty();
-        if wrapped {
-            lines.push(Vec::new());
-        }
-        if !inside {
-            words += 1;
+        if start.is_some() && !lines[lines.len() - 1].pieces.is_empty() {
+            lines.push(Line::default());
         }
         let line = lines.last_mut().unwrap();
-        match line.last_mut() {
-            Some((_, text)) if inside => text.push(letter),
-            _ => line.push((words - 1, letter.into())),
+        if let Some(start) = start {
+            line.shift = start.shift;
         }
-        inside = true;
+        if space && !line.pieces.is_empty() {
+            line.pieces.push((None, " ".into()));
+        }
+        space = false;
+        let word = if letter.is_whitespace() {
+            inside = false;
+            None
+        } else {
+            words += usize::from(!inside);
+            inside = true;
+            Some(words - 1)
+        };
+        match line.pieces.last_mut() {
+            Some((last, text)) if *last == word => text.push(letter),
+            _ => line.pieces.push((word, letter.into())),
+        }
     }
     lines
 }
+/// `size` is the font size of the preview in the units of the ASS script.
 fn join_lines(
-    lines: &[Vec<(usize, String)>],
+    lines: &[Line],
     borders: &str,
-    piece: impl Fn(&(usize, String)) -> String,
+    size: f64,
+    piece: impl Fn(&(Option<usize>, String)) -> String,
 ) -> String {
+    let reset = format!("{{\\rCaption{borders}}}");
     lines
         .iter()
         .map(|line| {
-            if line.is_empty() {
-                // libass halves empty lines: keep an invisible space of full height.
-                return format!("{{\\alpha&HFF&}}\\h{{\\rCaption{borders}}}");
+            if line.pieces.is_empty() {
+                // libass halves empty lines and gives them no background. A drawing
+                // without width has the full height and the sides of the preview.
+                let (hidden, height) = (if borders.is_empty() { "alpha" } else { "1a" }, size * 1.1);
+                return format!(
+                    "{{\\{hidden}&HFF&\\p1}}m 0 0 l 0.1 0 0.1 {height:.2} 0 {height:.2}{{\\p0}}{reset}"
+                );
             }
-            line.iter().map(&piece).collect::<Vec<_>>().join(" ")
+            let text: String = line.pieces.iter().map(&piece).collect();
+            // libass centers every line. An invisible drawing on one side moves
+            // the text by half its width.
+            let width = f64::from(line.shift.abs()) * size / 50.;
+            let spacer =
+                format!("{{\\alpha&HFF&\\p1}}m 0 0 l {width:.2} 0 {width:.2} 1 0 1{{\\p0}}{reset}");
+            match line.shift {
+                0 => text,
+                1.. => spacer + &text,
+                _ => text + &spacer,
+            }
         })
         .collect::<Vec<_>>()
         .join("\\N")
@@ -331,15 +407,18 @@ fn join_lines(
 
 fn karaoke_text(
     caption: &Caption,
-    lines: &[Vec<(usize, String)>],
+    lines: &[Line],
     color: &str,
     borders: &str,
+    size: f64,
 ) -> String {
     let words = caption_words(caption);
     // Reset inherited animations for each word. Instant color transitions keep
     // previous and upcoming words white and preserve actual gaps in the voice.
-    join_lines(lines, borders, |(index, text)| {
-        let word = &words[*index];
+    join_lines(lines, borders, size, |(index, text)| {
+        let Some(word) = index.map(|index| &words[index]) else {
+            return ass_text(text);
+        };
         let from = ((word.start - caption.start) * 1000.).round() as u64;
         let to = ((word.end - caption.start) * 1000.).round() as u64;
         format!("{{\\rCaption{borders}\\1c&HFFFFFF&\\t({from},{from},\\1c&H{color}&)\\t({to},{to},\\1c&HFFFFFF&)}}{}", ass_text(text))
@@ -354,7 +433,8 @@ pub fn to_ass(
     height: f64,
 ) -> String {
     let width = (width / height * 720.).round() as u32;
-    let (size, side, padding) = font.measures(720. * style.size / 100.);
+    let em = 720. * style.size / 100.;
+    let (size, side, padding) = font.measures(em);
     let (outline, border, borders) = if style.preset == "box" {
         let borders = format!("\\xbord{side:.2}\\ybord{padding:.2}");
         (format!("{side:.2}"), 3, borders)
@@ -376,31 +456,38 @@ pub fn to_ass(
     for (layer, caption) in captions.iter().enumerate() {
         let lines = caption_lines(caption);
         // The preview already decided the lines: libass must not wrap them again.
-        let wrap = if caption.breaks.is_some() { "\\q2" } else { "" };
+        let wrap = if caption.lines.is_some() { "\\q2" } else { "" };
         let events = if style.mode == "word" {
             caption_words(caption)
                 .into_iter()
                 .enumerate()
                 .map(|(index, word)| {
-                    let pieces: Vec<_> = lines
+                    let shown: Vec<_> = lines
                         .iter()
-                        .flatten()
-                        .filter(|(word, _)| *word == index)
-                        .map(|(_, text)| ass_text(text))
+                        .map(|line| Line {
+                            shift: line.shift,
+                            pieces: line
+                                .pieces
+                                .iter()
+                                .filter(|(word, _)| *word == Some(index))
+                                .cloned()
+                                .collect(),
+                        })
+                        .filter(|line| !line.pieces.is_empty())
                         .collect();
                     (
                         word.start.max(caption.start),
                         word.end.min(caption.end),
-                        pieces.join("\\N"),
+                        join_lines(&shown, &borders, em, |(_, text)| ass_text(text)),
                     )
                 })
                 .filter(|(start, end, _)| end > start)
                 .collect::<Vec<_>>()
         } else {
             let text = if style.mode == "karaoke" {
-                karaoke_text(caption, &lines, &ass_color(&style.highlight), &borders)
+                karaoke_text(caption, &lines, &ass_color(&style.highlight), &borders, em)
             } else {
-                join_lines(&lines, &borders, |(_, text)| ass_text(text))
+                join_lines(&lines, &borders, em, |(_, text)| ass_text(text))
             };
             vec![(caption.start, caption.end, text)]
         };
@@ -439,7 +526,7 @@ mod tests {
                     text: "mundo".into(),
                 },
             ],
-            breaks: None,
+            lines: None,
         }
     }
     fn to_ass(captions: &[Caption], style: &Style, width: f64, height: f64) -> String {
@@ -583,11 +670,11 @@ mod tests {
     }
     #[test]
     fn export_keeps_the_automatic_lines_of_the_preview_in_every_mode() {
-        let entry = json!({"start":0,"end":4,"text":"Uno  dos\ntres electro","breaks":[5,16]});
+        let entry = json!({"start":0,"end":4,"text":"Uno  dos\ntres electro","lines":"5 4 7 5"});
         let ass = |mode: &str, entry: &Value| {
             let captions = normalize_captions(&json!([entry]), 4.).unwrap();
             // Projects never store the lines of one export.
-            assert!(!serde_json::to_string(&captions).unwrap().contains("breaks"));
+            assert!(!serde_json::to_string(&captions).unwrap().contains("lines"));
             let style = normalize_style(&json!({"mode":mode,"preset":"box"}));
             to_ass(&captions, &style, 1280., 720.)
         };
@@ -614,10 +701,72 @@ mod tests {
         let karaoke = ass("karaoke", &entry);
         assert_eq!(karaoke.matches("\\rCaption\\xbord").count(), 5);
         let blank = ass("phrase", &json!({"start":0,"end":4,"text":"Uno\n\ndos"}));
-        assert!(blank.contains(r"Uno\N{\alpha&HFF&}\h{\rCaption\xbord"));
-        // Without preview lines libass still wraps long captions.
-        let plain = json!({"start":0,"end":4,"text":"Uno dos","breaks":"x"});
-        assert!(!ass("phrase", &plain).contains("\\q2"));
+        assert!(blank
+            .contains(r"Uno\N{\1a&HFF&\p1}m 0 0 l 0.1 0 0.1 43.56 0 43.56{\p0}{\rCaption\xbord"));
+    }
+    #[test]
+    fn invalid_preview_lines_leave_the_wrapping_to_libass() {
+        let read = |lines: Value, text: &str| {
+            let entry = json!([{"start":0,"end":4,"text":text,"lines":lines}]);
+            normalize_captions(&entry, 4.).unwrap()[0].lines.clone()
+        };
+        let line = |at, shift| LineStart { at, shift };
+        assert_eq!(
+            read(json!("4:-17 3"), "Uno dos"),
+            Some(vec![line(0, -17), line(4, 0)])
+        );
+        assert_eq!(read(json!("5 3"), "Uno\n\ndos").unwrap().len(), 2);
+        for lines in [
+            json!(null),
+            json!([4, 3]),
+            json!(""),
+            json!("x"),
+            json!("4 0 3"),
+            json!("4 4"),
+            json!("4 2"),
+            json!("3 4"),
+            json!("4:900 3"),
+            json!("4 18446744073709551615"),
+        ] {
+            assert_eq!(read(lines.clone(), "Uno dos"), None, "{lines}");
+        }
+        assert_eq!(read(json!("7"), "Uno\ndos"), None);
+        let captions = normalize_captions(
+            &json!([{"start":0,"end":4,"text":"Uno dos","lines":"4 2"}]),
+            4.,
+        )
+        .unwrap();
+        let ass = to_ass(&captions, &normalize_style(&json!({})), 1280., 720.);
+        assert!(!ass.contains("\\q2"));
+        // Long texts are shortened for the export; their lines still fit.
+        let long = "a ".repeat(400) + "a";
+        assert!(read(json!("801"), &long).is_some());
+    }
+    #[test]
+    fn export_keeps_visible_spaces_and_moves_the_lines_the_browser_moves() {
+        let entry = json!({"start":0,"end":3,"text":"Uno\u{a0}\u{a0} dos \u{2003}tres","lines":"6:-10 9:10",
+            "words":[{"start":0,"end":1,"text":"Uno"},{"start":1,"end":2,"text":"dos"},{"start":2,"end":3,"text":"tres"}]});
+        let captions = normalize_captions(&json!([entry]), 3.).unwrap();
+        assert_eq!(captions[0].words.len(), 3);
+        let ass = |mode: &str| {
+            let style = normalize_style(&json!({"mode":mode,"size":5}));
+            to_ass(&captions, &style, 1280., 720.)
+        };
+        // Moving a line 0.1 em takes a drawing of 0.2 em on the other side.
+        let spacer = r"{\alpha&HFF&\p1}m 0 0 l 7.20 0 7.20 1 0 1{\p0}{\rCaption}";
+        let phrase = ass("phrase");
+        assert!(
+            phrase.contains(&format!(
+                "Uno\u{a0}\u{a0}{spacer}\\N{spacer}dos \u{2003}tres"
+            )),
+            "{phrase}"
+        );
+        let karaoke = ass("karaoke");
+        assert!(karaoke.contains("Uno\u{a0}\u{a0}"), "{karaoke}");
+        assert!(karaoke.contains("\\t(2000,2000,\\1c&H4FD5FF&)\\t(3000,3000,\\1c&HFFFFFF&)}tres"));
+        assert!(ass("word").contains(&format!(
+            "0:00:01.00,0:00:02.00,Caption,,0,0,0,,{{\\q2\\an5\\pos(640.00,633.60)}}{spacer}dos\n"
+        )));
     }
     #[test]
     fn ass_modes_preserve_position_font_and_active_word_timing() {
@@ -646,7 +795,7 @@ mod tests {
             end: 62.,
             text: "{\\pos(0,0)}\r\nhola".into(),
             words: vec![],
-            breaks: None,
+            lines: None,
         };
         for mode in ["phrase", "word", "karaoke"] {
             let ass = to_ass(

@@ -40,22 +40,25 @@ La vista previa es la referencia y el MP4 se ajusta a ella con todas las fuentes
 - **Tamaño, posición e interlineado.** libass los calcula con las medidas de Windows de
   cada fuente; el navegador usa el cuadratín y un interlineado de 1,1. La copia del
   archivo que recibe cada exportación cambia solo esas dos medidas (`usWinAscent` y
-  `usWinDescent` de la tabla `OS/2`). Las letras y el archivo original no cambian.
+  `usWinDescent` de la tabla `OS/2`) y sus sumas de comprobación. Las letras y el
+  archivo original no cambian.
 - **Fuentes del sistema.** No se distribuyen. Al exportar se lee el archivo instalado en
-  Windows, para todos los usuarios o para el actual, y la copia ajustada queda solo en la
-  carpeta temporal de ese trabajo. Si la fuente no está instalada se usa Arial, igual que
+  Windows, para todos los usuarios o para el actual. La copia ajustada se borra de la
+  carpeta temporal en cuanto termina la exportación. Si la fuente no está instalada se usa Arial, igual que
   la vista previa. Si tampoco está Arial, libass elige la fuente y el tamaño puede variar.
 - **Saltos de línea.** El editor mide las líneas que muestra la vista previa y las envía
-  con la exportación (`breaks`, no se guarda en el proyecto). También valen para el
-  resaltado, el modo palabra a palabra y las palabras más largas que una línea. Una
-  exportación pedida sin `breaks` deja que libass reparta las líneas.
+  con la exportación en `lines`, que no se guarda en el proyecto. Cada línea lleva sus
+  caracteres y, si Chrome la dibuja fuera del centro, el desplazamiento en centésimas del
+  tamaño de letra: `18 24:-17 9`. También valen para el resaltado, el modo palabra a
+  palabra y las palabras más largas que una línea. Si `lines` falta o no corresponde al
+  texto, libass reparte las líneas.
 - **Fondo.** Usa el mismo margen horizontal y vertical. Las esquinas del MP4 son rectas.
 
 El instalador incluye también archivos y licencias en `licenses/subtitle-fonts`.
 
 Los tests comprueban hashes, licencias, peso TrueType y caracteres españoles.
 La prueba de navegador carga cada familia y exporta un MP4 real con ella, verifica
-que recibió el mismo TTF, salvo esas dos medidas, y que las familias producen imágenes
+que recibió el mismo TTF, salvo esas medidas y sumas, y que las familias producen imágenes
 distintas. `scripts/test-subtitles.cjs` compara una captura de la vista previa con el
 MP4, en horizontal y vertical: tamaño, posición, saltos y fondo de cada fuente. Las seis
 del sistema solo se comprueban en Windows, porque Linux las sustituye por otras; allí la

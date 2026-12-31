@@ -1460,9 +1460,10 @@ async function startExport() {
   $('export-status').textContent = 'Preparando exportación…';
   updateProgress($('export-bar'), null);
   try {
-    const { style } = state;
-    const captions = await withPreviewLines(state.captions, style, $('screen').getBoundingClientRect());
-    const { id } = await post(apiProject('export'), { captions, style, name: state.name });
+    // Everything sent belongs to this project, even if another one opens meanwhile.
+    const target = apiProject('export'), { captions, style } = snapshot();
+    const lined = await withPreviewLines(captions, style, $('screen').getBoundingClientRect());
+    const { id } = await post(target, { captions: lined, style, name: exportName });
     state.exporting = id;
     $('export-cancel').disabled = false;
     const job = await waitForJob(id, (update) => {
