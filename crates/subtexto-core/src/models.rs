@@ -36,6 +36,8 @@ const PARTIAL: &str = ".partial-";
 const REMOVED: &str = ".removed-";
 /// Tells the folders of those operations apart from any other with a similar name.
 const MARK: &str = ".subtexto";
+/// Written inside a package by its installation, with the name of its folder.
+const INSTALLED_MARK: &str = ".subtexto-modelo";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -336,6 +338,9 @@ struct Origin {
     /// Simulates a disk that fills up after these bytes.
     #[cfg(test)]
     room: u64,
+    /// Makes every check of a whole package wait for a message.
+    #[cfg(test)]
+    gate: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl Origin {
@@ -346,6 +351,8 @@ impl Origin {
             free: free_bytes,
             #[cfg(test)]
             room: u64::MAX,
+            #[cfg(test)]
+            gate: None,
         }
     }
 }
@@ -422,6 +429,15 @@ enum Phase {
     Activating,
     Cancelling,
     Removing,
+}
+
+/// What is in the place of an installed package.
+#[derive(Clone, Copy, PartialEq)]
+enum Slot {
+    Free,
+    Owned,
+    /// Not created by an installation: never used, changed nor deleted.
+    Foreign,
 }
 
 /// Result of reading a whole package, valid while its files keep these dates.
@@ -573,6 +589,31 @@ impl Models {
         self.root.join(package.folder())
     }
 
+    fn slot(folder: &Path) -> Slot {
+        match fs::symlink_metadata(folder) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Slot::Free,
+            _ if !real_folder(folder) => return Slot::Foreign,
+            _ => {}
+        }
+        let mark = folder.join(INSTALLED_MARK);
+        let name = folder.file_name().and_then(|name| name.to_str());
+        if real_file(&mark) && fs::read_to_string(mark).ok().as_deref() == name {
+            Slot::Owned
+        } else {
+            Slot::Foreign
+        }
+    }
+
+    fn foreign(folder: &Path) -> ModelError {
+        ModelError::new(
+            Refusal::Busy,
+            format!(
+                "Este modelo necesita una carpeta que ya existe y que Subtexto no creó: {}. Muévela a otro lugar y vuelve a intentarlo.",
+                folder.display()
+            ),
+        )
+    }
+
     /// Dates of the files, or `None` if any is missing or has another size.
     fn dates(&self, package: &Package) -> Option<Vec<SystemTime>> {
         let target = self.target(package);
@@ -602,24 +643,39 @@ impl Models {
         if let Some(intact) = self.known(package.id, &dates) {
             return Ok(intact);
         }
-        let target = self.target(package);
-        let mut intact = true;
-        for file in package.files() {
-            intact = intact && download::digest(&target.join(file.name), cancel)? == file.sha256;
-        }
-        intact = intact && self.dates(package).as_ref() == Some(&dates);
-        self.state().entry(package.id).check = Some(Check { dates, intact });
+        // Only whoever holds `checking` changes the indicator.
+        self.state().entry(package.id).verifying = true;
+        let result = self.matches(package, cancel);
+        let mut state = self.state();
+        let entry = state.entry(package.id);
+        entry.verifying = false;
+        let intact = result? && self.dates(package).as_ref() == Some(&dates);
+        entry.check = Some(Check { dates, intact });
         Ok(intact)
     }
 
-    /// Existing folders of this package: the current one and those it replaces.
+    fn matches(&self, package: &Package, cancel: &CancellationToken) -> Result<bool> {
+        #[cfg(test)]
+        if let Some(gate) = &self.origin.gate {
+            gate.lock().unwrap().recv()?;
+        }
+        let target = self.target(package);
+        for file in package.files() {
+            if download::digest(&target.join(file.name), cancel)? != file.sha256 {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Installed folders of this package: the current one and those it replaces.
     fn folders(&self, package: &Package) -> Vec<PathBuf> {
         package
             .previous
             .iter()
             .chain([&package.version])
             .map(|version| self.root.join(package.folder_of(version)))
-            .filter(|folder| folder.is_dir())
+            .filter(|folder| Self::slot(folder) == Slot::Owned)
             .collect()
     }
 
@@ -638,7 +694,7 @@ impl Models {
             .flatten()
             .filter(|entry| entry.file_name().to_str().is_some_and(own))
             .map(|entry| entry.path())
-            .filter(|folder| folder.join(MARK).is_file())
+            .filter(|folder| real_folder(folder) && real_file(&folder.join(MARK)))
             .collect()
     }
 
@@ -707,6 +763,8 @@ impl Models {
                     entry.uses > 0,
                 )
             };
+            let target = self.target(package);
+            let slot = Self::slot(&target);
             let state = match phase {
                 Phase::Downloading => "downloading",
                 Phase::Extracting => "extracting",
@@ -714,11 +772,16 @@ impl Models {
                 Phase::Cancelling => "cancelling",
                 Phase::Removing => "removing",
                 Phase::Idle if verifying => "verifying",
+                Phase::Idle if slot != Slot::Owned => "available",
                 Phase::Idle => match self.dates(package) {
                     Some(dates) if self.known(package.id, &dates) != Some(false) => "installed",
-                    None if !self.target(package).exists() => "available",
                     _ => "damaged",
                 },
+            };
+            let error = if slot == Slot::Foreign {
+                Some(Self::foreign(&target).message)
+            } else {
+                error
             };
             views.push(ModelView {
                 id: package.id,
@@ -787,19 +850,23 @@ impl Models {
         cancel: &CancellationToken,
     ) -> Result<(FileLock, PathBuf), ModelError> {
         let lock = self.lock(package.id)?;
-        // An altered package can be downloaded again even if nobody has used it yet.
-        if self
-            .intact(package, cancel)
-            .map_err(|error| ModelError::failed(&error))?
-        {
-            return Err(ModelError::new(
-                Refusal::Busy,
-                "Este modelo ya está instalado.",
-            ));
-        }
         let target = self.target(package);
-        if target.exists() {
-            self.discard(package.id, &target)?;
+        match Self::slot(&target) {
+            Slot::Free => {}
+            Slot::Foreign => return Err(Self::foreign(&target)),
+            // An altered package can be downloaded again even if nobody has used it yet.
+            Slot::Owned => {
+                if self
+                    .intact(package, cancel)
+                    .map_err(|error| ModelError::failed(&error))?
+                {
+                    return Err(ModelError::new(
+                        Refusal::Busy,
+                        "Este modelo ya está instalado.",
+                    ));
+                }
+                self.discard(package.id, &target)?;
+            }
         }
         let required = package.required_bytes();
         if let Some(free) = (self.origin.free)(&self.root).filter(|free| *free < required) {
@@ -914,6 +981,10 @@ impl Models {
                 io::Write::write_all(&mut file, license.text.as_bytes())?;
                 file.sync_all()?;
             }
+            let mut mark = fs::File::create(content.join(INSTALLED_MARK))?;
+            io::Write::write_all(&mut mark, package.folder().as_bytes())?;
+            mark.sync_all()?;
+            drop(mark);
             models.activate(package, &content, &cancel)
         })
         .await
@@ -934,7 +1005,11 @@ impl Models {
                 if cancel.is_cancelled() {
                     return Err(Cancelled.into());
                 }
-                match fs::rename(content, self.target(package)) {
+                let target = self.target(package);
+                if Self::slot(&target) != Slot::Free {
+                    return Err(Self::foreign(&target).into());
+                }
+                match fs::rename(content, target) {
                     Ok(()) => {
                         state.entry(package.id).phase = Phase::Activating;
                         return Ok(());
@@ -980,6 +1055,10 @@ impl Models {
         let _lock = self.lock(package.id)?;
         let folders = self.folders(package);
         if folders.is_empty() {
+            let target = self.target(package);
+            if Self::slot(&target) == Slot::Foreign {
+                return Err(Self::foreign(&target));
+            }
             return Err(ModelError::new(
                 Refusal::Missing,
                 "Este modelo no está instalado.",
@@ -993,6 +1072,9 @@ impl Models {
 
     /// Renaming first makes the removal complete even if deleting is interrupted.
     fn discard(&self, id: ModelId, folder: &Path) -> Result<(), ModelError> {
+        if Self::slot(folder) != Slot::Owned {
+            return Err(Self::foreign(folder));
+        }
         let removed = self.sibling(REMOVED, id);
         fs::write(folder.join(MARK), "")?;
         fs::rename(folder, &removed).map_err(|error| match error.kind() {
@@ -1057,17 +1139,18 @@ impl Models {
                 format!("{name} {problem} o usa Whisper Base."),
             ))
         };
+        let target = self.target(package);
+        if Self::slot(&target) == Slot::Foreign {
+            return Err(Self::foreign(&target));
+        }
         let Some(dates) = self.dates(package) else {
             return refuse("no está instalado o está incompleto. Descárgalo");
         };
         let intact = match self.known(package.id, &dates) {
             Some(intact) => intact,
-            None => {
-                self.state().entry(package.id).verifying = true;
-                let result = self.intact(package, &self.shutdown);
-                self.state().entry(package.id).verifying = false;
-                result.map_err(|error| ModelError::failed(&error))?
-            }
+            None => self
+                .intact(package, &self.shutdown)
+                .map_err(|error| ModelError::failed(&error))?,
         };
         if intact {
             Ok(())
@@ -1194,8 +1277,31 @@ fn license_views(licenses: &[License]) -> Vec<LicenseView> {
         .collect()
 }
 
+/// Neither a link nor a junction, which lead to files outside the models folder.
+fn real_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir() && !redirected(&meta))
+}
+
+fn real_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && !redirected(&meta))
+}
+
+#[cfg(windows)]
+fn redirected(meta: &fs::Metadata) -> bool {
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    std::os::windows::fs::MetadataExt::file_attributes(meta) & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn redirected(meta: &fs::Metadata) -> bool {
+    meta.file_type().is_symlink()
+}
+
 /// Deletes the mark last, so that a later startup can finish an interrupted deletion.
 fn delete_marked(folder: &Path) -> io::Result<()> {
+    if !real_folder(folder) {
+        return Ok(());
+    }
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         if entry.file_name() == MARK {

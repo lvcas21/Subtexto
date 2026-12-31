@@ -107,6 +107,7 @@ fn origin() -> Origin {
         idle: Duration::from_secs(5),
         free: |_| Some(u64::MAX),
         room: u64::MAX,
+        gate: None,
     }
 }
 
@@ -315,17 +316,18 @@ async fn installs_reports_and_survives_a_restart() {
     let old = setup.root().join("turbo-0");
     fs::create_dir_all(&old).unwrap();
     fs::write(old.join(TURBO_MODEL), "antiguo").unwrap();
+    fs::write(old.join(INSTALLED_MARK), "turbo-0").unwrap();
     let foreign = setup.root().join("turbo-respaldo").join("notas.txt");
     fs::create_dir_all(foreign.parent().unwrap()).unwrap();
     fs::write(&foreign, "notas").unwrap();
     let models = setup.open();
     let before = view(&models, ModelId::Turbo).await;
-    assert_eq!((before.state, before.installed_bytes), ("available", 7));
+    assert_eq!((before.state, before.installed_bytes), ("available", 14));
 
     let after = attempt(&models, ModelId::Turbo).await;
     assert_eq!((after.state, after.error), ("installed", None));
     assert_eq!(after.downloaded_bytes, 3_000_000);
-    assert_eq!(after.installed_bytes, 3_000_008);
+    assert_eq!(after.installed_bytes, 3_000_015);
     assert_eq!(fs::read(setup.model()).unwrap(), body);
     assert_eq!(setup.folders(), ["turbo-2", "turbo-respaldo"]);
     let again = models.start(ModelId::Turbo).await.unwrap_err();
@@ -488,7 +490,7 @@ async fn extracts_only_the_listed_files() {
     let view = attempt(&models, ModelId::Parakeet).await;
     assert_eq!((view.state, view.error), ("installed", None));
     assert_eq!((view.unpacked_bytes, view.unpack_bytes), (11, 11));
-    assert_eq!(view.installed_bytes, 11 + 8);
+    assert_eq!(view.installed_bytes, 11 + 8 + 10);
     let lease = models.acquire(ModelId::Parakeet).await.unwrap();
     assert_eq!(fs::read(lease.path(PARAKEET_ENGINE)).unwrap(), b"motor");
     assert_eq!(fs::read(lease.path(PARAKEET_TOKENS)).unwrap(), b"tokens");
@@ -623,6 +625,7 @@ async fn startup_removes_only_its_own_leftovers() {
     for name in &own {
         fs::write(setup.root().join(name).join(MARK), "").unwrap();
     }
+    fs::write(setup.root().join("turbo-1").join(INSTALLED_MARK), "turbo-1").unwrap();
     let models = setup.open();
     let mut left = setup.folders();
     left.sort_unstable();
@@ -700,33 +703,125 @@ async fn altered_files_of_the_same_size_are_never_used_and_can_be_replaced() {
     assert_eq!(fs::read(setup.model()).unwrap(), body);
 }
 
+/// Neither its name nor the mark of temporary folders makes a folder ours.
+#[tokio::test]
+async fn a_foreign_folder_with_the_package_name_is_explained_and_kept() {
+    let body = b"modelo".to_vec();
+    let site = site(vec![Answer::Whole(body.clone())]).await;
+    let setup = Setup::new(package(ModelId::Turbo, "1", vec![file(&site, &body)]));
+    let folder = setup.root().join("turbo-1");
+    for (name, content) in [
+        (TURBO_MODEL, "modelo"),
+        ("notas.txt", "notas"),
+        (MARK, ""),
+        (INSTALLED_MARK, "turbo-0"),
+    ] {
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(name), content).unwrap();
+    }
+    let models = setup.open();
+    refuses_foreign_folder(&models).await;
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 4);
+    assert!(site.requests.lock().unwrap().is_empty());
+    fs::rename(&folder, setup.temp.path().join("movida")).unwrap();
+    let installed = attempt(&models, ModelId::Turbo).await;
+    assert_eq!((installed.state, installed.error), ("installed", None));
+}
+
+async fn refuses_foreign_folder(models: &Arc<Models>) {
+    let found = view(models, ModelId::Turbo).await;
+    assert_eq!((found.state, found.installed_bytes), ("available", 0));
+    for message in [
+        found.error,
+        models.start(ModelId::Turbo).await.err().map(|e| e.message),
+        models.remove(ModelId::Turbo).await.err().map(|e| e.message),
+        models
+            .acquire(ModelId::Turbo)
+            .await
+            .err()
+            .map(|e| e.message),
+    ] {
+        let message = message.unwrap();
+        assert!(message.contains("turbo-1. Muévela"), "{message}");
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn junctions_are_never_followed() {
+    let site = site(vec![Answer::Status(404)]).await;
+    let setup = Setup::new(package(ModelId::Turbo, "1", vec![file(&site, b"modelo")]));
+    let outside = setup.temp.path().join("fuera");
+    fs::create_dir_all(setup.root()).unwrap();
+    fs::create_dir(&outside).unwrap();
+    // Even with every mark inside, a junction leads to files of someone else.
+    for (name, content) in [
+        (TURBO_MODEL, "modelo"),
+        (MARK, ""),
+        (INSTALLED_MARK, "turbo-1"),
+    ] {
+        fs::write(outside.join(name), content).unwrap();
+    }
+    let id = Uuid::new_v4();
+    let links = [
+        "turbo-1".to_owned(),
+        format!(".partial-turbo-{id}"),
+        format!(".removed-turbo-{id}"),
+    ];
+    for link in &links {
+        let created = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&setup.root().join(link), &outside])
+            .output()
+            .unwrap();
+        assert!(created.status.success(), "{created:?}");
+    }
+    let models = setup.open();
+    refuses_foreign_folder(&models).await;
+    remove_folder(&setup.root().join(&links[1]));
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 3);
+    for link in &links {
+        assert!(fs::symlink_metadata(setup.root().join(link)).is_ok());
+    }
+}
+
 #[tokio::test]
 async fn checking_a_package_does_not_block_the_rest() {
     let body = b"modelo".to_vec();
     let site = site(vec![Answer::Whole(body.clone())]).await;
     let setup = Setup::new(package(ModelId::Turbo, "1", vec![file(&site, &body)]));
-    let models = setup.open();
+    let (allow, gate) = std::sync::mpsc::channel();
+    let models = setup.open_with(Origin {
+        gate: Some(Mutex::new(gate)),
+        ..origin()
+    });
     attempt(&models, ModelId::Turbo).await;
-    let (started, release) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
-    let slow = std::thread::spawn({
+    let use_it = || {
         let models = models.clone();
-        move || {
-            let _checking = models.checking.lock().unwrap();
-            started.0.send(()).unwrap();
-            release.1.recv().unwrap();
-        }
-    });
-    started.1.recv().unwrap();
-    let use_it = tokio::spawn({
-        let models = models.clone();
-        async move { models.acquire(ModelId::Turbo).await }
-    });
+        tokio::spawn(async move { models.acquire(ModelId::Turbo).await })
+    };
+    let first = use_it();
     until(&models, ModelId::Turbo, |view| view.state == "verifying").await;
     let refused = models.remove(ModelId::Turbo).await.unwrap_err();
     assert_eq!(refused.reason, Refusal::Busy);
-    release.0.send(()).unwrap();
-    slow.join().unwrap();
-    let lease = use_it.await.unwrap().unwrap();
+
+    // A change makes the second one check again after the first one ends.
+    let second = use_it();
+    while models.state().entry(ModelId::Turbo).uses < 2 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    fs::OpenOptions::new()
+        .write(true)
+        .open(setup.model())
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(5))
+        .unwrap();
+    allow.send(()).unwrap();
+    assert!(first.await.unwrap().is_err());
+    until(&models, ModelId::Turbo, |view| view.state == "verifying").await;
+    assert!(!second.is_finished());
+    allow.send(()).unwrap();
+    let lease = second.await.unwrap().unwrap();
     let used = view(&models, ModelId::Turbo).await;
     assert_eq!((used.state, used.in_use), ("installed", true));
     drop(lease);
