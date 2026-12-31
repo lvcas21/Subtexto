@@ -65,7 +65,7 @@ const state = {
 };
 const silence = { analysisId: null, plan: null, projectId: null };
 const transcriptionTasks = new Map();
-const transcriptionErrors = new Map();
+const transcriptionErrors = new Map(); // By video: replacing it discards its error.
 const activity = setupActivity();
 let silenceAnimation;
 let toastTimer;
@@ -158,9 +158,13 @@ function renderSaveStatus(status) {
   node.append(retry);
 }
 
+function replacingOpenVideo() {
+  return state.outdated || Boolean(state.replacing && state.replacing === state.project?.projectId);
+}
+
 function save() {
-  // Once the server has replaced the open video, the old one must not be saved.
-  if (state.project && !state.updating && !state.outdated) saver.enqueue(editorSnapshot());
+  // While the open video is replaced, and until the new one opens, the old one must not be saved.
+  if (state.project && !state.updating && !replacingOpenVideo()) saver.enqueue(editorSnapshot());
 }
 
 window.addEventListener('beforeunload', event => {
@@ -174,7 +178,7 @@ function renderButtons() {
   const working = !state.project || state.project.empty || state.importing || state.updating || state.outdated;
   const processing = Boolean(state.generating || state.exporting || state.silencing);
   // The video of the open project is being replaced, or was and is still to be opened: edits would be rejected.
-  const replacing = state.outdated || Boolean(state.replacing && state.replacing === state.project?.projectId);
+  const replacing = replacingOpenVideo();
   const editor = document.querySelector('.editor-grid');
   editor.inert = replacing;
   editor.setAttribute('aria-busy', String(Boolean(state.importing)));
@@ -249,6 +253,7 @@ async function loadProject(project, stored = null, {saveChanges = true} = {}) {
   resetSilenceAnalysis();
   state.project = project;
   state.outdated = false;
+  state.replacing = null;
   state.project.projectId = document.projectId;
   renderTask();
   state.name = stored?.name || (project.id === 'demo' ? 'Proyecto de ejemplo' : project.name.replace(/\.[^.]+$/, ''));
@@ -1003,6 +1008,7 @@ async function cancelImport(operation) {
 }
 
 let importTarget = null;
+let showUnopened = null;
 async function importVideo(file, target = null, imported = null) {
   if (!file) return;
   if (state.importing || state.exporting || state.silencing || state.updating) {
@@ -1047,10 +1053,17 @@ async function importVideo(file, target = null, imported = null) {
     notify(project.hasAudio ? 'Video importado. Ya puedes generar subtítulos.' : 'Video importado. Puedes agregar subtítulos manualmente.');
   } catch (error) {
     if (operation.cancelled) {
-      restoreFocus = activity.finish();
+      if (state.outdated) showUnopened();
+      else restoreFocus = activity.finish();
       notify('Importación cancelada.');
     } else {
-      activity.fail((project ? 'El video se importó, pero no se pudo abrir. ' : '') + error.message, () => importVideo(file, target, project));
+      const reason = (project ? 'El video se importó, pero no se pudo abrir. ' : '') + error.message;
+      const show = () => activity.fail(reason + (state.outdated ? ' Reinténtalo o abre un proyecto desde Proyectos.' : ''), () => importVideo(file, target, project), {closable:!state.outdated});
+      show();
+      // Cancelling a later import must bring back the notice that explains the lock.
+      if (state.outdated && target && target.projectId === state.project?.projectId) {
+        showUnopened = () => { activity.start({title:file.name, stage:reason}); show(); };
+      }
     }
   } finally {
     state.importing = false;
@@ -1125,7 +1138,7 @@ function setText(node, text) {
 function renderTask() {
   const id = state.project?.projectId;
   const task = transcriptionTasks.get(id);
-  const failure = task ? null : transcriptionErrors.get(id);
+  const failure = task ? null : transcriptionErrors.get(state.project?.id);
   state.generating = task ? task.id ?? true : null;
   $('task-progress').hidden = !task && !failure;
   $('task-progress').classList.toggle('error', Boolean(failure));
@@ -1149,7 +1162,7 @@ async function generate() {
   const originalGeneration = saver.generations?.get(logicalId);
   const task = {id:null, label:'Preparando reconocimiento…', progress:null, cancelling:false};
   transcriptionTasks.set(logicalId, task);
-  transcriptionErrors.delete(logicalId);
+  transcriptionErrors.delete(projectId);
   renderTask();
   renderButtons();
   try {
@@ -1194,8 +1207,9 @@ async function generate() {
       notify('Subtítulos generados. Puedes corregir el texto y los tiempos.');
     }
   } catch (error) {
-    transcriptionErrors.set(logicalId, 'No se pudieron generar los subtítulos. ' + error.message);
+    transcriptionErrors.set(projectId, 'No se pudieron generar los subtítulos. ' + error.message);
     if (state.project?.projectId !== logicalId) notify('No se pudieron generar los subtítulos de otro proyecto. ' + error.message, true);
+    else if ($('style-tab').classList.contains('active')) notify(transcriptionErrors.get(projectId), true);
   } finally {
     transcriptionTasks.delete(logicalId);
     renderTask();
@@ -1212,7 +1226,7 @@ $('confirm-generate').addEventListener('click', () => { $('confirm-dialog').clos
 $('task-retry').addEventListener('click', () => $('generate').click());
 $('cancel-task').addEventListener('click', async () => {
   const task = transcriptionTasks.get(state.project?.projectId);
-  if (!task) { transcriptionErrors.delete(state.project?.projectId); renderTask(); return; }
+  if (!task) { transcriptionErrors.delete(state.project?.id); renderTask(); return; }
   if (!task.id || task.cancelling) return;
   Object.assign(task, {cancelling:true, label:'Cancelando…', progress:null});
   renderTask();
@@ -1386,18 +1400,23 @@ async function restoreOriginal() {
   if (state.importing || state.silencing || state.generating || state.exporting || !state.project?.original) return;
   const original = state.project.original, style = state.style, language = state.language;
   const cutId = state.project.id;
+  const focused = document.activeElement === $('restore-cut');
+  let restoreFocus = false;
   video.pause(); state.importing = 'restore'; state.replacing = state.project.projectId; renderButtons();
-  activity.start({title:original.name, stage:'Restaurando el video original…'});
+  activity.start({title:original.name, stage:'Restaurando el video original…', focused});
   try {
     const project = await json('/api/projects/' + encodeURIComponent(original.id));
     await loadProject(project, { name: original.name, captions: original.captions, style, language, current: 0 });
     setTab(false);
-    activity.finish();
+    restoreFocus = activity.finish();
     notify('Se restauraron el video y los subtítulos anteriores al corte.');
   } catch (error) {
     // Another project may be open by the time it is retried.
     activity.fail(error.message, () => { if (state.project?.id === cutId) restoreOriginal(); else activity.finish(); });
-  } finally { state.importing = false; state.replacing = null; renderButtons(); }
+  } finally {
+    state.importing = false; state.replacing = null; renderButtons();
+    if (restoreFocus) $('import-button').focus();
+  }
 }
 $('restore-cut').addEventListener('click', restoreOriginal);
 

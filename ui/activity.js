@@ -19,8 +19,9 @@ export function setupActivity() {
     if (!cancellable && document.activeElement === $('activity-cancel')) held = true;
     $('activity-cancel').disabled = !cancellable;
   }
-  function start({title, stage, cancel = null}) {
-    onCancel = cancel; onRetry = null; held = false;
+  function start({title, stage, cancel = null, focused = false}) {
+    // The button that started this is about to be hidden or disabled.
+    onCancel = cancel; onRetry = null; held = focused || hasFocus();
     panel.classList.remove('error');
     $('activity-title').textContent = title;
     $('activity-bar').hidden = false;
@@ -29,14 +30,16 @@ export function setupActivity() {
     panel.hidden = false;
     update({stage});
   }
-  function fail(message, retry) {
+  // Without closable, the notice stays while the editor is locked.
+  function fail(message, retry, {closable = true} = {}) {
     const focused = hasFocus();
     onCancel = null; onRetry = retry;
     panel.classList.add('error');
     setStage(message);
     $('activity-percent').textContent = '';
     $('activity-bar').hidden = $('activity-cancel').hidden = true;
-    $('activity-retry').hidden = $('activity-close').hidden = false;
+    $('activity-retry').hidden = false;
+    $('activity-close').hidden = !closable;
     if (focused) $('activity-retry').focus();
   }
   // Returns whether the panel had the focus, so the caller can place it.

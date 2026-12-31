@@ -31,6 +31,8 @@ use tokio::{
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
 use uuid::Uuid;
 
+/// Present in a project folder until its import has been saved.
+const IMPORT_MARK: &str = "import.partial";
 static PUBLIC: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../ui");
 const BYTE_LIMIT: u64 = 2_000_000_000;
 const JSON_LIMIT: usize = 6_000_000;
@@ -157,6 +159,7 @@ impl Studio {
             shutdown,
             host,
         });
+        studio.discard_interrupted_imports().await;
         studio.sweep().await;
         let weak = Arc::downgrade(&studio);
         let shutdown = studio.shutdown.clone();
@@ -236,6 +239,28 @@ impl Studio {
 
     async fn get_job(&self, id: &str) -> ApiResult<Arc<Job>> {
         self.jobs.read().await.get(id).cloned().ok_or_else(missing)
+    }
+
+    /// Closing the application can end the process before an import cleans up.
+    /// Runs only at startup, when no import is active.
+    async fn discard_interrupted_imports(&self) {
+        let Ok(mut entries) = fs::read_dir(self.storage.join("projects")).await else {
+            return;
+        };
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let directory = entry.path();
+            let mark = directory.join(IMPORT_MARK);
+            if Uuid::parse_str(&entry.file_name().to_string_lossy()).is_err()
+                || !fs::try_exists(&mark).await.unwrap_or(false)
+            {
+                continue;
+            }
+            match fs::try_exists(directory.join("project.json")).await {
+                Ok(true) => drop(fs::remove_file(mark).await),
+                Ok(false) => drop(discard_import(&directory).await),
+                Err(_) => {}
+            }
+        }
     }
 
     async fn sweep(&self) {
@@ -587,6 +612,23 @@ async fn import_project(
     .map_err(anyhow::Error::from)?
 }
 
+/// Removes the mark last: a converter that outlived the application may still
+/// hold a file, and the next startup has to be able to try again.
+async fn discard_import(directory: &Path) -> std::io::Result<()> {
+    let mut entries = fs::read_dir(directory).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        if entry.file_name() == IMPORT_MARK {
+            continue;
+        }
+        if entry.file_type().await?.is_dir() {
+            fs::remove_dir_all(entry.path()).await?;
+        } else {
+            fs::remove_file(entry.path()).await?;
+        }
+    }
+    fs::remove_dir_all(directory).await
+}
+
 fn import_cancelled() -> ApiError {
     error(StatusCode::CONFLICT, "La importación se canceló.")
 }
@@ -683,6 +725,7 @@ async fn run_import(
         shutdown: control.cancel.clone(),
     };
     let operation = async {
+        fs::write(directory.join(IMPORT_MARK), b"").await?;
         let source = directory.join("source.media");
         let mut file = fs::File::create(&source).await?;
         let mut uploaded = 0_u64;
@@ -748,6 +791,7 @@ async fn run_import(
             }
             studio.documents.save(document["projectId"].as_str().unwrap(), &document).await.map_err(document_error)?;
         }
+        let _ = fs::remove_file(directory.join(IMPORT_MARK)).await;
         Ok::<_, ApiError>((StatusCode::CREATED, Json(public_project(value))).into_response())
     }.await;
     if operation.is_err() {
@@ -1494,6 +1538,54 @@ mod tests {
         until(|| stored_projects(&temp) == 0 && studio.mutations.try_lock().is_ok()).await;
         assert!(studio.active_imports.read().await.is_empty());
         studio.shutdown.cancel();
+    }
+
+    #[tokio::test]
+    async fn startup_removes_only_imports_that_never_became_projects() {
+        let temp = tempfile::tempdir().unwrap();
+        let projects = temp.path().join("projects");
+        let folder = |files: &[&str]| {
+            let directory = projects.join(Uuid::new_v4().to_string());
+            std::fs::create_dir_all(&directory).unwrap();
+            for name in files {
+                std::fs::write(directory.join(name), "{}").unwrap();
+            }
+            directory
+        };
+        let interrupted = folder(&["import.partial", "source.media", "preview.mp4"]);
+        let saved = folder(&["import.partial", "source.media", "project.json"]);
+        let unmarked = folder(&["source.media"]);
+        let studio = test_studio(&temp).await;
+        assert!(!interrupted.exists());
+        assert!(saved.join("source.media").exists());
+        assert!(!saved.join("import.partial").exists());
+        assert!(unmarked.join("source.media").exists());
+        studio.shutdown.cancel();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn interrupted_import_in_use_is_removed_by_a_later_startup() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp
+            .path()
+            .join("projects")
+            .join(Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&directory).unwrap();
+        for name in ["import.partial", "preview.mp4", "source.media"] {
+            std::fs::write(directory.join(name), "{}").unwrap();
+        }
+        let in_use = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(directory.join("preview.mp4"))
+            .unwrap();
+        test_studio(&temp).await.shutdown.cancel();
+        assert!(directory.join("import.partial").exists());
+        drop(in_use);
+        test_studio(&temp).await.shutdown.cancel();
+        assert!(!directory.exists());
     }
 
     #[tokio::test]

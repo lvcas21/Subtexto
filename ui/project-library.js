@@ -4,12 +4,17 @@ export function setupLibrary({element, request, flush, open, importNew, importIn
   let rows = null;
   let loading = false;
   let focus = null;
+  let unreachable = false;
   function status(text = '', error = false) {
     $('library-status').textContent = text;
     $('library-status').classList.toggle('error', error);
   }
   async function refresh() {
-    rows = await request('/api/library');
+    try { rows = await request('/api/library'); }
+    catch (error) { unreachable = true; throw error; }
+    // Only the error of an earlier load is solved by loading again.
+    if (unreachable) status();
+    unreachable = false;
     render();
   }
   const post = (path, body) => request(path, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body ?? {})});
