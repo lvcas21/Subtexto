@@ -109,6 +109,8 @@ jobs:
         run: cargo build -p subtexto-core --locked
       - name: Test editor and rendered subtitles
         run: node scripts/test-editor.cjs
+      - name: Compare the preview with the exported subtitles
+        run: node scripts/test-subtitles.cjs
       - name: Test silence cuts and restoration
         run: node scripts/test-silence.cjs
       - name: Test durable projects and browser draft migration

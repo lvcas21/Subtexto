@@ -201,6 +201,7 @@ pub fn retime_captions(captions: &[Caption], kept: &[Span]) -> Vec<Caption> {
                         end: to.1,
                         text: caption.text.clone(),
                         words: vec![],
+                        breaks: None,
                     });
                 }
             }
@@ -244,6 +245,7 @@ pub fn retime_captions(captions: &[Caption], kept: &[Span]) -> Vec<Caption> {
                     .collect::<Vec<_>>()
                     .join(" "),
                 words,
+                breaks: None,
             });
         }
     }
@@ -312,6 +314,7 @@ mod tests {
                     text: "mundo".into(),
                 },
             ],
+            breaks: None,
         };
         let result = retime_captions(std::slice::from_ref(&precise), &kept);
         assert_eq!(result.len(), 2);
@@ -329,6 +332,7 @@ mod tests {
             end: 3.,
             text: "silencio".into(),
             words: vec![],
+            breaks: None,
         };
         assert!(retime_captions(&[removed], &kept).is_empty());
     }

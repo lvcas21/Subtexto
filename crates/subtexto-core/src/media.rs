@@ -636,9 +636,11 @@ impl Runtime {
         control: &Control,
     ) -> Result<PathBuf> {
         let mut file = fs::File::create(directory.join("subtitles.ass")).await?;
-        crate::fonts::prepare(style.font, directory).await?;
-        file.write_all(captions::to_ass(captions, style, media.width, media.height).as_bytes())
-            .await?;
+        let font = crate::fonts::prepare(style.font, directory).await?;
+        file.write_all(
+            captions::to_ass(captions, style, &font, media.width, media.height).as_bytes(),
+        )
+        .await?;
         file.flush().await?;
         drop(file);
         let output = directory.join("export.mp4");
