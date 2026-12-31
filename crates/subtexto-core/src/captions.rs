@@ -178,6 +178,27 @@ fn whisper_words(segment: &Value, start: f64, end: f64) -> Vec<Word> {
             first = false;
         }
     }
+    // Whisper can emit equal offsets for a short word. Give it one centisecond
+    // only if the neighboring words leave room. Otherwise keep the existing
+    // fallback for invalid timing instead of shifting a reliable boundary.
+    const MIN_WORD_INTERVAL: f64 = 0.01;
+    for index in 0..words.len() {
+        let anchor = words[index].start;
+        if words[index].end != anchor {
+            continue;
+        }
+        let next_start = words.get(index + 1).map_or(end, |word| word.start);
+        let previous_end = if index == 0 {
+            start
+        } else {
+            words[index - 1].end
+        };
+        if previous_end <= anchor && anchor + MIN_WORD_INTERVAL <= next_start + 1e-9 {
+            words[index].end = (anchor + MIN_WORD_INTERVAL).min(next_start);
+        } else if anchor <= next_start && anchor - MIN_WORD_INTERVAL >= previous_end - 1e-9 {
+            words[index].start = (anchor - MIN_WORD_INTERVAL).max(previous_end);
+        }
+    }
     words
 }
 
@@ -432,6 +453,27 @@ mod tests {
             }
         );
         assert_eq!(captions[0].words[1].start, 1.5);
+    }
+    #[test]
+    fn whisper_keeps_neighboring_timings_when_short_words_have_equal_offsets() {
+        let mut data = json!({"transcription":[{"offsets":{"from":0,"to":1500},"text":"a través de la voz se","tokens":[
+            {"text":" a","offsets":{"from":0,"to":80}},
+            {"text":" través","offsets":{"from":80,"to":690}},
+            {"text":" de","offsets":{"from":860,"to":860}},
+            {"text":" la","offsets":{"from":910,"to":1020}},
+            {"text":" voz","offsets":{"from":1040,"to":1360}},
+            {"text":" se","offsets":{"from":1500,"to":1500}}
+        ]}]});
+        let captions = read_whisper(&data, 2.).unwrap();
+        let words = &captions[0].words;
+        assert_eq!(words.len(), 6);
+        assert_eq!((words[1].start, words[1].end), (0.08, 0.69));
+        assert_eq!((words[2].start, words[2].end), (0.86, 0.87));
+        assert_eq!((words[3].start, words[3].end), (0.91, 1.02));
+        assert_eq!((words[5].start, words[5].end), (1.49, 1.5));
+
+        data["transcription"][0]["tokens"][4]["offsets"]["to"] = json!(1500);
+        assert!(read_whisper(&data, 2.).unwrap()[0].words.is_empty());
     }
     #[test]
     fn manual_words_have_bounded_deterministic_timings() {
