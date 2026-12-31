@@ -661,6 +661,12 @@ impl Runtime {
         control: &Control,
     ) -> Result<Vec<Caption>> {
         let output = directory.join("transcript");
+        // Whisper copies this path to its file without using UTF-8, so a folder with an
+        // accent would damage it. From its folder, the name of the model is enough.
+        let (Some(folder), Some(name)) = (model.parent(), model.file_name()) else {
+            bail!("No se encontró el modelo de voz.")
+        };
+        let folder = std::path::absolute(folder.join("."))?;
         let threads = std::thread::available_parallelism()
             .map(|n| n.get().saturating_sub(1).clamp(1, 6))
             .unwrap_or(1)
@@ -669,7 +675,7 @@ impl Runtime {
             "whisper-cli",
             &strings(&[
                 "-m",
-                &model.to_string_lossy(),
+                &name.to_string_lossy(),
                 "-l",
                 language,
                 "-ng",
@@ -685,7 +691,7 @@ impl Runtime {
                 "-f",
                 &audio.to_string_lossy(),
             ]),
-            None,
+            Some(&folder),
             Some(control),
         )
         .await?;
