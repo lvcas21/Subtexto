@@ -48,6 +48,11 @@ https://creativecommons.org/licenses/by/4.0/
 sherpa-onnx 2.0.4
 Copyright de los colaboradores de k2-fsa. Licencia Apache 2.0.
 https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4
+Incluye utf8proc y datos Unicode, KISS FFT, Eigen, OpenFst, Kaldi, nlohmann/json,
+hclust-cpp, simple-sentencepiece, darts-clone, ThreadPool, código de libc++ y de
+Supertonic. Avisos completos en licenses/sherpa-onnx-third-party.txt del modelo.
+Código fuente de Eigen (MPL 2.0):
+https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz
 
 ONNX Runtime 1.28.2
 Copyright Microsoft Corporation. Licencia MIT, con avisos de terceros.
