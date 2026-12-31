@@ -97,8 +97,9 @@ async function main(){
   await page.locator('#style-tab').click();
   await page.locator('#caption-highlight').fill('#00ff00');await page.locator('#caption-highlight').dispatchEvent('change');
   assert.equal(await page.locator('.caption-word.active').evaluate(node=>getComputedStyle(node).color),'rgb(0, 255, 0)');
-  await page.evaluate(()=>{document.getElementById('video').currentTime=1;});await page.waitForTimeout(200);
-  assert.equal(await page.locator('.caption-word.active').count(),0);assert.equal(await page.locator('#caption-overlay').innerText(),'Hola mundo');
+  await page.evaluate(()=>{document.getElementById('video').currentTime=1;});
+  await page.waitForFunction(()=>{const video=document.getElementById('video');return !video.seeking&&video.currentTime===1&&!document.querySelector('.caption-word.active');});
+  assert.equal(await page.locator('#caption-overlay').innerText(),'Hola mundo');
   await page.locator('#caption-mode').selectOption('word');assert(await page.locator('#caption-overlay').isHidden());
   await page.evaluate(()=>{document.getElementById('video').currentTime=1.5;});await page.locator('#caption-overlay').waitFor({state:'visible'});
   assert.equal(await page.locator('#caption-overlay').innerText(),'mundo');

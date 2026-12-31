@@ -153,10 +153,24 @@ async function main(){
   const kept1=(await json('/api/projects/'+mine.projectId+'/editor')).mediaId;assert.notEqual(kept1,mine.mediaId);
   await page.unroute('**/api/session');await $('activity-retry').click();await $('workspace').waitFor({state:'visible'});await idle();
   assert.equal(await opened(),kept1);assert.equal(posts,1);assert(await $('activity').isHidden());
+  // Reloading after a saved replacement that could not be opened finds the new video.
+  await enterProjects(page);await failOpen();await replaceWith(video);await stage('no se pudo abrir');await page.unroute('**/api/session');
+  const reloaded=(await json('/api/projects/'+mine.projectId+'/editor')).mediaId;assert.notEqual(reloaded,kept1);
+  await page.reload();await ready();assert.equal(await opened(),reloaded);
+  await page.waitForTimeout(600);assert.equal((await json('/api/projects/'+mine.projectId+'/editor')).mediaId,reloaded);
+  // Retrying while the video plays pauses and saves it, without mixing both videos.
+  await page.route('**/api/projects?*',route=>route.abort());await choose(video);await $('activity-retry').waitFor({state:'visible'});await idle();
+  await page.unroute('**/api/projects?*');await $('play').click();await page.waitForFunction(()=>!document.getElementById('video').paused);
+  await $('activity-retry').click();await page.waitForFunction(old=>document.getElementById('save-status').dataset.projectId!==old,reloaded);await idle();
+  assert.equal((await json('/api/projects/'+mine.projectId+'/editor')).mediaId,reloaded);
+  await enterProjects(page);await page.route('**/api/projects?*',route=>route.abort());await cardOf(mine.projectId).getByRole('button',{name:'Abrir',exact:true}).click();
+  await $('workspace').waitFor({state:'visible'});await enterProjects(page);await replaceWith(video);await $('activity-retry').waitFor({state:'visible'});await page.unroute('**/api/projects?*');
+  await $('activity-retry').click();await $('workspace').waitFor({state:'visible'});await idle();
+  assert.equal(await opened(),(await json('/api/projects/'+mine.projectId+'/editor')).mediaId);assert.notEqual(await opened(),reloaded);
   // An old retry must not survive opening the project: it would undo later work.
   await enterProjects(page);await failOpen();await replaceWith(video);await stage('no se pudo abrir');await page.unroute('**/api/session');
   await cardOf(mine.projectId).getByRole('button',{name:'Abrir',exact:true}).click();await $('workspace').waitFor({state:'visible'});
-  const kept2=await opened();assert.notEqual(kept2,kept1);assert(await $('activity').isHidden());
+  const kept2=await opened();assert.notEqual(kept2,reloaded);assert(await $('activity').isHidden());
   assert.equal((await json('/api/projects/'+mine.projectId+'/editor')).mediaId,kept2);
 
   // Attaching the video of an empty project from its editor locks it only meanwhile.
