@@ -78,7 +78,7 @@ let view = 'projects';
 let library = null;
 let lastProject = null; // Offered as «Continuar».
 let silenceAnimation;
-let toastTimer;
+let toastTimer, toastError;
 let animation;
 let editingText;
 let resizingTimeline;
@@ -93,9 +93,11 @@ const duration = () => state.project?.duration || 0;
 const sortCaptions = () => state.captions.sort((a, b) => a.start - b.start || a.end - b.end);
 const percent = (value) => (duration() ? 100 * value / duration() : 0) + '%';
 
+// `error` can be the failure itself, to withdraw the notice once it is solved.
 function notify(message, error = false) {
+  toastError = error;
   $('toast').textContent = message;
-  $('toast').classList.toggle('error', error);
+  $('toast').classList.toggle('error', Boolean(error));
   $('toast').hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { $('toast').hidden = true; }, error ? 6100 : 3300);
@@ -180,11 +182,13 @@ const saver = new ProjectSaver({
   status: (id, status, error) => {
     const applied = appliedResults.get(id);
     if (status === 'saved' && appliedResults.delete(id)) forgetTranscription(id, applied);
+    if (status === 'saved' && toastError?.unsaved === id) $('toast').hidden = true;
+    if (error) error.unsaved = id;
     if (state.project?.projectId !== id) return;
     // Pressing the button of a notice leaves the field, which saves: until the result, the button stays.
     if (status === 'saving' && ['error', 'conflict'].includes($('save-status').dataset.status)) return;
     renderSaveStatus(error?.status === 409 ? 'conflict' : status);
-    if (error) notify(error.message, true);
+    if (error) notify(error.message, error);
   },
 });
 
@@ -202,6 +206,7 @@ function renderSaveStatus(status) {
   if (status === 'conflict') {
     // Saving again would be rejected again: the way out is the version on disk.
     retry.textContent = 'Cargar la versión del disco';
+    retry.disabled = loadingDisk;
     retry.addEventListener('click', loadDiskVersion);
     node.append(retry);
     return;
@@ -366,7 +371,7 @@ async function goProjects() {
       library.show(lastProject?.projectId);
     });
   } catch (error) {
-    notify('Sigues en el editor y tus cambios se conservan. ' + error.message, true);
+    notify('Sigues en el editor y tus cambios se conservan. ' + error.message, error);
   }
 }
 
@@ -425,8 +430,11 @@ const openProject = id => transition(async () => {
   if (!state.importing) activity.finish();
 });
 
+let loadingDisk = false;
 // The draft is kept twice: a copy in the browser and one step of undo.
 async function loadDiskVersion() {
+  if (loadingDisk) return;
+  loadingDisk = true;
   await serialize(async () => {
     const id = state.project?.projectId;
     if (!id || leaveBlocked()) return;
@@ -453,6 +461,10 @@ async function loadDiskVersion() {
       }
       notify(error.message, true);
     }
+  }).finally(() => {
+    loadingDisk = false;
+    const button = $('save-status').querySelector('button');
+    if (button) button.disabled = false;
   });
 }
 
