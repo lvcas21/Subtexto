@@ -7,3 +7,9 @@ resolver = "2"
 lto = true
 codegen-units = 1
 strip = true
+
+# Sin optimizar, comprobar y extraer los modelos tarda varios minutos.
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.libbz2-rs-sys]
+opt-level = 3

@@ -1,6 +1,7 @@
 use crate::{
     captions::{normalize_captions, normalize_style},
     media::{Control, JobView, Media, Runtime},
+    models::{ModelError, ModelId, Models, ModelsView, Refusal},
     silence::{self, Plan, Settings},
 };
 use anyhow::{Context, Result};
@@ -100,8 +101,15 @@ pub struct Studio {
     imports: Arc<Semaphore>,
     active_imports: RwLock<HashMap<String, Control>>,
     processing: Arc<Semaphore>,
+    pub models: Arc<Models>,
     pub shutdown: CancellationToken,
     host: String,
+}
+
+/// Blocks changes to projects and models until dropped.
+pub struct UpdateGuard {
+    _mutations: tokio::sync::OwnedMutexGuard<()>,
+    _models: crate::models::Pause,
 }
 
 #[derive(Debug)]
@@ -116,6 +124,17 @@ impl From<anyhow::Error> for ApiError {
 impl From<std::io::Error> for ApiError {
     fn from(error: std::io::Error) -> Self {
         Self::from(anyhow::Error::from(error))
+    }
+}
+impl From<ModelError> for ApiError {
+    fn from(error: ModelError) -> Self {
+        let status = match error.reason {
+            Refusal::Busy => StatusCode::CONFLICT,
+            Refusal::Missing => StatusCode::NOT_FOUND,
+            Refusal::NoSpace => StatusCode::INSUFFICIENT_STORAGE,
+            Refusal::Failed => StatusCode::UNPROCESSABLE_ENTITY,
+        };
+        Self(status, error.message)
     }
 }
 impl IntoResponse for ApiError {
@@ -147,6 +166,7 @@ impl Studio {
                 .context("Falta el ejemplo integrado.")?;
             fs::write(storage.join("demo").join(name), file.contents()).await?;
         }
+        let models = Models::open(storage.join("models"), &runtime.root, shutdown.clone())?;
         let studio = Arc::new(Self {
             documents: crate::projects::Store::new(storage.clone()),
             mutations: Arc::new(Mutex::new(())),
@@ -156,6 +176,7 @@ impl Studio {
             imports: Arc::new(Semaphore::new(2)),
             active_imports: RwLock::new(HashMap::new()),
             processing: Arc::new(Semaphore::new(2)),
+            models,
             shutdown,
             host,
         });
@@ -201,21 +222,30 @@ impl Studio {
             .route("/api/projects/{id}/silences/cut", post(cut_silence))
             .route("/api/jobs/{id}", get(job).merge(delete(cancel_job)))
             .route("/api/jobs/{id}/download", get(download))
+            .route("/api/models", get(model_list))
+            .route("/api/models/{id}", delete(remove_model))
+            .route(
+                "/api/models/{id}/download",
+                post(download_model).delete(cancel_model),
+            )
             .fallback(static_file)
             .layer(DefaultBodyLimit::disable())
             .layer(middleware::from_fn_with_state(self.clone(), protect))
             .with_state(self.clone())
     }
 
-    /// Hold across native installation so no import, save or job can begin.
-    pub async fn lock_for_update(&self) -> Result<tokio::sync::OwnedMutexGuard<()>> {
-        let guard = self.mutations.clone().lock_owned().await;
+    /// Hold across native installation so no import, save, job or model change can begin.
+    pub async fn lock_for_update(&self) -> Result<UpdateGuard> {
+        let mutations = self.mutations.clone().lock_owned().await;
         for job in self.jobs.read().await.values() {
             if job.control.view.read().await.state == "running" {
                 anyhow::bail!("Hay procesos en curso. Espera a que terminen antes de instalar.");
             }
         }
-        Ok(guard)
+        Ok(UpdateGuard {
+            _models: self.models.pause()?,
+            _mutations: mutations,
+        })
     }
 
     async fn get_project(&self, id: &str) -> ApiResult<(Value, PathBuf)> {
@@ -1162,6 +1192,34 @@ async fn download(
     .await
 }
 
+fn model_id(id: &str) -> ApiResult<ModelId> {
+    ModelId::parse(id).ok_or_else(|| error(StatusCode::NOT_FOUND, "Modelo no disponible."))
+}
+async fn model_list(State(studio): State<Arc<Studio>>) -> ApiResult<Json<ModelsView>> {
+    Ok(Json(studio.models.view().await?))
+}
+async fn download_model(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+) -> ApiResult<Response> {
+    studio.models.start(model_id(&id)?).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"id":id}))).into_response())
+}
+async fn cancel_model(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+) -> ApiResult<Json<Value>> {
+    let cancelled = studio.models.cancel(model_id(&id)?);
+    Ok(Json(json!({"cancelled":cancelled})))
+}
+async fn remove_model(
+    State(studio): State<Arc<Studio>>,
+    RoutePath(id): RoutePath<String>,
+) -> ApiResult<Json<Value>> {
+    studio.models.remove(model_id(&id)?).await?;
+    Ok(Json(json!({"removed":true})))
+}
+
 async fn static_file(request: Request) -> ApiResult<Response> {
     if request.method() != "GET" && request.method() != "HEAD" {
         return Err(missing());
@@ -1432,6 +1490,77 @@ mod tests {
         );
         drop(guard);
         assert_eq!(response.await.unwrap().status(), StatusCode::OK);
+        studio.shutdown.cancel();
+    }
+
+    #[tokio::test]
+    async fn model_api_answers_known_models_and_waits_for_updates() {
+        let temp = tempfile::tempdir().unwrap();
+        let studio = test_studio(&temp).await;
+        let app = studio.router();
+        let send = |method: &str, path: &str| {
+            let request = local_request(method, format!("/api/models{path}"), Body::empty());
+            let app = app.clone();
+            async move {
+                let response = app.oneshot(request).await.unwrap();
+                let status = response.status();
+                let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+            }
+        };
+        let (status, list) = send("GET", "").await;
+        assert_eq!(status, StatusCode::OK);
+        let states: Vec<_> = list["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|model| {
+                (
+                    model["id"].as_str().unwrap(),
+                    model["state"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            states,
+            [
+                ("base", "installed"),
+                ("turbo", "available"),
+                ("parakeet", "available")
+            ]
+        );
+        assert_eq!(list["models"][1]["downloadBytes"], 574_041_195);
+        assert_eq!(list["models"][2]["downloadBytes"], 515_741_826);
+
+        for (method, path, expected) in [
+            ("POST", "/otro/download", StatusCode::NOT_FOUND),
+            ("POST", "/base/download", StatusCode::CONFLICT),
+            ("DELETE", "/base", StatusCode::CONFLICT),
+            ("DELETE", "/turbo", StatusCode::NOT_FOUND),
+        ] {
+            let (status, body) = send(method, path).await;
+            assert_eq!(status, expected, "{method} {path}");
+            assert!(body["error"].is_string());
+        }
+        let (status, body) = send("DELETE", "/turbo/download").await;
+        assert_eq!((status, body), (StatusCode::OK, json!({"cancelled":false})));
+
+        let guard = studio.lock_for_update().await.unwrap();
+        let (status, body) = send("POST", "/turbo/download").await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(body["error"].as_str().unwrap().contains("actualización"));
+        drop(guard);
+        assert!(studio.lock_for_update().await.is_ok());
+
+        let mut external =
+            local_request("POST", "/api/models/turbo/download".into(), Body::empty());
+        external
+            .headers_mut()
+            .insert(header::ORIGIN, "https://other.invalid".parse().unwrap());
+        let response = app.clone().oneshot(external).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
         studio.shutdown.cancel();
     }
 

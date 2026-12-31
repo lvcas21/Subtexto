@@ -29,6 +29,30 @@ https://github.com/FFmpeg/FFmpeg/tree/n8.0.1
 https://github.com/GyanD/codexffmpeg/tree/8.0.1
 https://www.gyan.dev/ffmpeg/builds/
 
+Modelos de voz descargables
+No forman parte del instalador. Subtexto los descarga, solo si el usuario lo pide,
+desde sus publicaciones oficiales, y guarda sus licencias en la carpeta licenses
+de cada modelo. Direcciones exactas y SHA-256 en docs/MODELS.md del repositorio.
+
+Whisper Large v3 Turbo en formato GGML Q5_0
+Copyright OpenAI; licencia MIT. Conversión del proyecto whisper.cpp.
+https://huggingface.co/ggerganov/whisper.cpp
+
+Parakeet TDT 0.6B v3
+Creado por NVIDIA. Creative Commons Attribution 4.0 International.
+Cambios: el proyecto sherpa-onnx convirtió los pesos a ONNX y los cuantizó a INT8.
+NVIDIA no respalda esta conversión ni Subtexto.
+https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
+https://creativecommons.org/licenses/by/4.0/
+
+sherpa-onnx 2.0.4
+Copyright de los colaboradores de k2-fsa. Licencia Apache 2.0.
+https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4
+
+ONNX Runtime 1.28.2
+Copyright Microsoft Corporation. Licencia MIT, con avisos de terceros.
+https://github.com/microsoft/onnxruntime/tree/v1.28.2
+
 Inter y Manrope
 SIL Open Font License 1.1. Licencias junto a las tipografías.
 
