@@ -41,6 +41,47 @@ Un caso visible en la línea base es «milisegundos», que aparece como «milés
 segundos». La segunda palabra queda activa de 12,04 a 15,00 s. Esa duración se
 observó en la salida, pero aún no tenemos una medición acústica de su error.
 
+## Base y Turbo desde Subtexto
+
+Medición de la [tarea #38](https://github.com/lvcas21/Subtexto/issues/38), del 31 de
+diciembre de 2026. Se transcribió mediante la API, con el `whisper-cli.exe` que se
+distribuye, sus argumentos habituales y español explícito. Solo cambia `-m`.
+
+| Muestra | Modelo | WER | CER | Palabras con tiempos | Tiempo | Por minuto de audio | Pico de RAM |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Demo FLEURS, 17,0 s | Base | 20,0 % | 4,8 % | 32 de 32 | 22,2 s | 78 s | 227 MB |
+| Demo FLEURS, 17,0 s | Turbo | 10,0 % | 3,7 % | 31 de 31 | 185,8 s | 657 s | 852 MB |
+| MLS español, 10,5 s | Base | 15,0 % | 1,9 % | 21 de 21 | 24,4 s | 139 s | 223 MB |
+| MLS español, 10,5 s | Turbo | 5,0 % | 1,0 % | 20 de 20 | 181,8 s | 1040 s | 828 MB |
+
+Equipo: Intel Core i5-9400F, 6 núcleos, 16 GB, Windows 11, sin usar la gráfica y con
+cinco hilos. El tiempo incluye cargar el modelo. La RAM es el pico del conjunto de
+trabajo de `whisper-cli`; la memoria reservada llegó a 740 MB con Base y a 1,37 GB con
+Turbo. La muestra MLS es la fila 7 de `spanish/test` de
+[Multilingual LibriSpeech](https://huggingface.co/datasets/facebook/multilingual_librispeech)
+(ID `11266_10604_000007`), CC BY 4.0, y no se incluye en el repositorio.
+
+Con idioma automático, Turbo dio el mismo texto en la muestra MLS, pero tardó 360,4 s y
+usó el doble de procesador: detectar el idioma exige analizar el audio una vez más.
+Indicar el idioma ahorra ese tiempo.
+
+Límites de estos datos:
+
+- Son dos muestras cortas de habla leída, con 30 y 20 palabras: una sola palabra mueve
+  el WER 3 o 5 puntos. Turbo cometió menos errores en ambas, lo que no asegura el mismo
+  resultado con otras voces, ruido o acentos.
+- Hay una ejecución por combinación y el equipo estaba en uso. La misma muestra tardó
+  entre 186 y 242 s con Turbo en dos intentos.
+- Whisper procesa ventanas de 30 segundos, así que un clip corto cuesta casi lo mismo que
+  medio minuto y el valor por minuto queda inflado. No se midieron videos largos.
+- La cobertura indica cuántas palabras tienen tiempos, no si son exactos.
+
+### Letras repartidas entre tokens
+
+Turbo puede separar los bytes de una letra con acento en dos tokens, y entonces el JSON
+de Whisper no es UTF-8 válido. Ocurrió en las dos muestras. Subtexto une esos bytes al
+formar cada palabra, sin perder el texto ni sus tiempos.
+
 ## Repetir la medición
 
 En Windows, desde la raíz del repositorio y con el runtime instalado:
@@ -64,6 +105,9 @@ Para repetir los otros intentos, cambia `-of` y añade `-dtw base`, `-nfa -dtw b
 modelo [`ggml-small-q5_1.bin`](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small-q5_1.bin)
 verificado contra el SHA que publica su distribuidor. El archivo no se incluye en
 Git ni en el instalador.
+
+Para repetir la medición de Turbo, instálalo como indica [MODELS.md](MODELS.md) y usa en
+`-m` el archivo `ggml-large-v3-turbo-q5_0.bin` de la carpeta `models/turbo-<versión>`.
 
 ## Validación para elegir un cambio
 
