@@ -61,6 +61,9 @@ Las entregas son una propuesta de secuencia, no fechas ni números de versión c
 
 ## D1 — Ramas por issue, PRs y revisión gratuita
 
+Este apartado documenta el plan original de 1.5.0. El flujo vigente de revisión
+y los checks obligatorios se describen en [CONTRIBUTING.md](CONTRIBUTING.md).
+
 Dependencias: ninguna. Configuración autorizada por el propietario. [Issue #12](https://github.com/lvcas21/Subtexto/issues/12).
 
 - Una rama al comenzar cada issue; PR hacia `main` y enlace `Closes #numero`.

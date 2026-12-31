@@ -14,8 +14,10 @@
   <header class="topbar">
     <div class="topbar-inner">
       <a href="/" class="brand" aria-label="Subtexto, inicio">
-        <img src="/assets/icon.svg" alt="" width="35" height="35">
-        <span>Subtexto<span class="brand-dot">.</span></span>
+        <picture>
+          <source media="(max-width: 440px)" srcset="/assets/icon.svg" width="256" height="256">
+          <img src="/assets/brand/Subtexto_07_horizontal.svg" alt="" width="500" height="128">
+        </picture>
       </a>
       <div class="project-top">
         <i data-icon="folder" aria-hidden="true"></i>
@@ -25,7 +27,7 @@
       <div class="top-actions">
         <button id="check-updates" class="button plain" type="button" disabled><i data-icon="download"></i><span>Revisar actualizaciones</span></button>
         <button id="projects-button" class="button secondary" type="button"><i data-icon="folder"></i><span>Proyectos</span></button>
-        <button id="import-button" class="button secondary" type="button"><i data-icon="upload"></i><span>Importar video</span></button>
+        <button id="import-button" class="button secondary" type="button" aria-label="Importar video" title="Importar video"><i data-icon="upload"></i><span>Importar video</span></button>
         <button id="export-button" class="button primary" type="button"><i data-icon="download"></i><span>Exportar</span></button>
       </div>
     </div>
@@ -177,6 +179,7 @@
       <div class="footer-actions">
         <a id="download-windows" class="button plain" href="/descargar/windows" download hidden><i data-icon="download"></i> Descargar para Windows</a>
         <button id="shortcuts" class="button plain" type="button"><i data-icon="keyboard"></i> Atajos de teclado</button>
+        <span id="installed-version" hidden></span>
       </div>
     </footer>
   </main>
@@ -257,7 +260,7 @@
     <div id="font-gallery" aria-live="polite"></div>
   </dialog>
   <dialog id="projects-dialog" class="dialog projects-dialog">
-    <div class="dialog-header"><h2>Mis proyectos</h2><button class="icon-btn" data-close="projects-dialog" type="button" aria-label="Cerrar biblioteca"><i data-icon="close"></i></button></div>
+    <div class="dialog-header"><h2 class="projects-title"><img src="/assets/icon.svg" alt="" width="24" height="24">Mis proyectos</h2><button class="icon-btn" data-close="projects-dialog" type="button" aria-label="Cerrar biblioteca"><i data-icon="close"></i></button></div>
     <div class="library-toolbar"><button id="new-project" class="button primary" type="button">Nuevo proyecto</button><button id="library-import" class="button secondary" type="button">Importar video nuevo</button><select id="library-filter" aria-label="Estado de los proyectos"><option value="active">Activos</option><option value="archived">Archivados</option><option value="trash">Papelera</option></select></div>
     <p class="style-help">Un video por proyecto. La papelera conserva los archivos y permite restaurarlos.</p>
     <p id="library-status" class="library-status" role="status"></p>
