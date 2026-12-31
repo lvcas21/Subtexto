@@ -5,7 +5,7 @@
 //! arguments it received are left in `<name>.args`.
 //!
 //! FFmpeg writes as many seconds of audio as `ffmpeg.do` says. All the samples of a
-//! second are its number plus one, and Parakeet recognizes a word in each second.
+//! second are 100 times its number plus one, and Parakeet recognizes a word in each second.
 use std::{env, fs, process, thread, time::Duration};
 
 const RATE: usize = 16_000;
@@ -19,25 +19,31 @@ fn audio(order: &str) -> Vec<u8> {
     wav.extend(b"data");
     wav.extend((seconds as u32 * RATE as u32 * 2).to_le_bytes());
     for second in 0..seconds {
-        let sample = if silence { 0 } else { second as i16 + 1 };
+        let sample = if silence {
+            0
+        } else {
+            (second as i16 + 1) * 100
+        };
         wav.extend(sample.to_le_bytes().repeat(RATE));
     }
     wav
 }
 
-fn recognize(file: &str) -> String {
+/// It can skip the audio that does not begin with silence, or that lasts too long.
+fn recognize(file: &str, order: &str) -> String {
     let wav = fs::read(file).unwrap();
     assert!(wav.starts_with(b"RIFF") && &wav[36..40] == b"data");
     let samples: Vec<_> = wav[44..]
         .chunks_exact(2)
         .map(|sample| i16::from_le_bytes([sample[0], sample[1]]))
         .collect();
+    let skip = order == "shy" && samples[0] != 0 || order == "long" && samples.len() > 12 * RATE;
     let (mut tokens, mut times, mut lengths) = (Vec::new(), Vec::new(), Vec::new());
     let mut at = 0;
     for run in samples.chunk_by(|a, b| a == b) {
-        if run[0] > 0 {
+        if run[0] > 0 && !skip {
             tokens.push(r#"" ñ""#.to_owned());
-            tokens.push(format!(r#""{}""#, run[0] - 1));
+            tokens.push(format!(r#""{}""#, run[0] / 100 - 1));
             let start = at as f64 / RATE as f64;
             let half = run.len() as f64 / RATE as f64 / 2.;
             times.extend([start, start + half].map(|time| format!("{time:.2}")));
@@ -85,7 +91,7 @@ fn main() {
             "mute" => {}
             _ => {
                 for file in arguments.iter().filter(|value| !value.starts_with("--")) {
-                    println!("{}", recognize(file));
+                    println!("{}", recognize(file, &order));
                 }
             }
         }

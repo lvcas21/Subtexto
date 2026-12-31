@@ -234,14 +234,14 @@ const DAMAGED: &str = "Whisper devolvió una transcripción dañada. Vuelve a ge
 
 /// Reads texts in order, completing each letter in the one that has its last byte.
 #[derive(Default)]
-struct Letters {
+pub(crate) struct Letters {
     /// First bytes of a letter that continues in the next text.
-    pending: Vec<u8>,
+    pub pending: Vec<u8>,
     /// Bytes read that were not valid UTF-8 where they were written.
-    loose: usize,
+    pub loose: usize,
 }
 impl Letters {
-    fn read(&mut self, Bytes(bytes): &Bytes) -> Result<String> {
+    pub fn read(&mut self, Bytes(bytes): &Bytes) -> Result<String> {
         self.loose += loose_bytes(bytes);
         self.pending.extend(bytes);
         let whole = match std::str::from_utf8(&self.pending) {
@@ -255,7 +255,7 @@ impl Letters {
     }
 }
 
-fn loose_bytes(bytes: &[u8]) -> usize {
+pub(crate) fn loose_bytes(bytes: &[u8]) -> usize {
     let chunks = bytes.utf8_chunks();
     chunks.map(|chunk| chunk.invalid().len()).sum()
 }

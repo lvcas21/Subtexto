@@ -2374,6 +2374,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn parakeet_tries_again_the_windows_that_it_skipped() {
+        let bench = Bench::new().await;
+        // A long window is divided and a short one receives silence.
+        for (seconds, order) in [(17, "long"), (3, "shy")] {
+            bench.order("ffmpeg", &seconds.to_string());
+            bench.order(PARAKEET, order);
+            let id = bench.start(json!({"model":"parakeet"})).await;
+            let view = bench.finish(&id).await;
+            let captions = view["result"].as_array().unwrap().iter();
+            let words: Vec<_> = captions
+                .flat_map(|caption| caption["words"].as_array().unwrap())
+                .collect();
+            assert_eq!(words.len(), seconds, "{view}");
+            for (second, word) in words.iter().enumerate() {
+                assert_eq!(word["text"], format!("ñ{second}"));
+                assert!((word["start"].as_f64().unwrap() - second as f64).abs() < 0.02);
+            }
+        }
+        bench.studio.shutdown.cancel();
+    }
+
+    #[tokio::test]
     async fn parakeet_refuses_a_language_and_accepts_silence() {
         let bench = Bench::new().await;
         for language in [json!("es"), json!("otro"), json!(1)] {
