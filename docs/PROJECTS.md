@@ -34,7 +34,7 @@ Que el modelo no esté en el equipo no cambia la preferencia.
   con el disco o continúan una escritura anterior del mismo editor.
 - Ante un conflicto se prioriza el disco y se conserva el borrador en una entrada
   subtexto-conflict-v2 del almacenamiento del navegador. Si el video es el mismo,
-  Deshacer también recupera ese borrador. Durante la edición, el conflicto se distingue
+  Deshacer también recupera ese borrador, con su idioma y su modelo de transcripción. Durante la edición, el conflicto se distingue
   de un fallo de guardado y ofrece cargar la versión del disco.
 - Al iniciar se recuperan los borradores interrumpidos de todos los proyectos, y de
   nuevo al abrir cada uno. Si el disco rechaza un borrador, se pide confirmación antes

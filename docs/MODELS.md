@@ -136,6 +136,11 @@ panel en `ui/model-picker.js`.
 - El estado se consulta al abrir el selector, al abrir un proyecto que no usa Base, al
   pulsar «Generar subtítulos» con otro modelo y después de cada operación. Solo se repite
   mientras hay una operación o un modelo en uso. Otra ventana lo refleja al abrir su selector.
+- Hay una sola consulta en curso, y ninguna periódica fuera del editor. Una descarga
+  continúa en Proyectos; su final se consulta y se avisa al volver al editor, que también
+  comprueba si el modelo del proyecto sigue en el equipo.
+- Si se pide una descarga que otra ventana ya terminó, el motivo del 409 se muestra como
+  información junto a «Descargado».
 - Si el modelo del proyecto no está o está dañado, se muestra «No disponible» y Generar
   abre el selector, que ofrece Base o volver a descargarlo. La preferencia no cambia sola.
 - Con Parakeet se envía `auto` y se conserva el idioma elegido para Whisper.

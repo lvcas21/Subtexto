@@ -22,7 +22,7 @@ const editor=id=>json('/api/projects/'+id+'/editor');
 
 // The state that the server would keep, moved by each test.
 const speech={
-  free:80e9,requests:0,refuse:null,calls:[],
+  free:80e9,requests:0,flying:0,most:0,held:null,late:false,refuse:null,calls:[],
   models:{
     base:{id:'base',state:'installed',included:true,inUse:false,downloadBytes:0,downloadedBytes:0,unpackBytes:0,unpackedBytes:0,requiredBytes:0,error:null},
     parakeet:{id:'parakeet',state:'available',included:false,inUse:false,downloadBytes:520568106,downloadedBytes:0,unpackBytes:693484445,unpackedBytes:0,requiredBytes:1314052551,error:null},
@@ -32,14 +32,20 @@ const speech={
 const {parakeet,turbo}=speech.models;
 const job={request:null,refuse:null,view:null};
 async function simulate(context){
-  await context.route('**/api/models**',route=>{
+  await context.route('**/api/models**',async route=>{
     const method=route.request().method(),[,id,operation]=new URL(route.request().url()).pathname.match(/models(?:\/(\w+)(\/download)?)?$/);
-    if(method==='GET'){speech.requests++;return route.fulfill({json:{models:Object.values(speech.models),freeBytes:speech.free}});}
+    if(method==='GET'){
+      speech.requests++;speech.most=Math.max(speech.most,++speech.flying);
+      await speech.held;speech.flying--;
+      return route.fulfill({json:{models:Object.values(speech.models),freeBytes:speech.free}}).catch(()=>{});
+    }
     speech.calls.push(method+' '+id+(operation??''));
     const model=speech.models[id],refusal=speech.refuse;speech.refuse=null;
     if(refusal)return route.fulfill({status:refusal[0],json:{error:refusal[1]}});
     if(method==='POST'){Object.assign(model,{state:'downloading',downloadedBytes:0,unpackedBytes:0,error:null});return route.fulfill({status:202,json:{id}});}
     if(!operation){model.state='available';return route.fulfill({json:{removed:true}});}
+    // Activated just before the cancellation arrives.
+    if(speech.late){speech.late=false;model.state='installed';}
     const cancelled=['downloading','extracting'].includes(model.state);
     if(cancelled)model.state='cancelling';
     return route.fulfill({json:{cancelled}});
@@ -202,7 +208,7 @@ async function main(){
   await act('Reintentar').click();await title('Descargando Parakeet…');await act('Cancelar').click();await title('Cancelando…');
   parakeet.state='available';await title('Descarga cancelada');await said('Descarga cancelada');
   // Too late to cancel: it was already being activated.
-  await act('Reintentar').click();await title('Descargando Parakeet…');parakeet.state='installed';await act('Cancelar').click();await title('Descargado');
+  await act('Reintentar').click();await title('Descargando Parakeet…');speech.late=true;await act('Cancelar').click();await title('Descargado');await said('Parakeet descargado');
   parakeet.state='available';speech.refuse=[409,'Se está instalando una actualización de Subtexto.'];
   await $('model-toggle').click();await inspect('parakeet');await act('Descargar').click();await shows('model-detail','Se está instalando una actualización de Subtexto.');
   parakeet.state='damaged';await $('model-toggle').click();await inspect('parakeet');await title('Modelo dañado');
@@ -228,6 +234,61 @@ async function main(){
     await shot('tamano-'+width);
   }
   console.log('PASS: sin desbordes en ventanas pequeñas ni al 200 %');
+
+  // Each one starts again from Proyectos, with its own project.
+  await page.setViewportSize({width:1366,height:955});
+  const start=async name=>{
+    Object.assign(parakeet,{state:'available',inUse:false,error:null});Object.assign(turbo,{state:'available',error:null});
+    const id=await upload(name);await put(await editor(id),{captions:[{id:'cue',start:0,end:1,text:'Disco'}]});
+    await page.goto(origin);await enter(id);return id;
+  };
+  const text=()=>page.getByLabel('Texto del subtítulo 1',{exact:true});
+  const cases={
+    'Deshacer recupera el modelo y el idioma del borrador en conflicto, y ninguna otra edición los cambia':async()=>{
+      const c=await start('Conflicto');parakeet.state='installed';
+      await put(await editor(c),{model:'turbo',language:'pt'});
+      await text().fill('Borrador');await $('language').selectOption('fr');await inspect('parakeet');await act('Usar en este proyecto').click();
+      await $('save-status').getByRole('button',{name:'Cargar la versión del disco'}).click();
+      await shows('model-value','Whisper Large v3 Turbo');assert.equal(await $('language').inputValue(),'pt');assert.equal(await text().inputValue(),'Disco');
+      const state=async()=>{await saved();const {model,language,captions}=await editor(c);assert.equal(await $('language').inputValue(),language);return [model,language,captions[0].text];};
+      await $('undo').click();assert.deepEqual(await state(),['parakeet','fr','Borrador']);assert.equal(await value(),'Parakeet');
+      await $('redo').click();assert.deepEqual(await state(),['turbo','pt','Disco']);assert.match(await value(),/Turbo/);
+      await text().fill('Otra edición');await text().blur();await choose('base');await $('language').selectOption('it');
+      await $('undo').click();assert.deepEqual(await state(),['base','it','Disco']);
+      // A draft that never chose a model does not undo a later choice.
+      const d=await start('Sin modelo');turbo.state='installed';await put(await editor(d),{language:'pt'});await text().fill('Borrador');await text().blur();
+      await $('save-status').getByRole('button',{name:'Cargar la versión del disco'}).click();await page.waitForFunction(()=>document.getElementById('language').value==='pt');
+      await choose('turbo');await $('undo').click();await saved();assert.match(await value(),/Turbo$/);
+      const {model,language,captions}=await editor(d);assert.deepEqual([model,language,captions[0].text],['turbo','es','Borrador']);
+    },
+    'el motivo de un 409 se muestra junto al modelo que otra ventana ya instaló':async()=>{
+      await start('Instalado');await inspect('parakeet');await title('Disponible para descargar');
+      parakeet.state='installed';speech.refuse=[409,'Este modelo ya está instalado.'];await act('Descargar').click();
+      await title('Descargado');await shows('model-detail','Este modelo ya está instalado.');await said('Este modelo ya está instalado.');
+      assert.equal(await $('model-detail').getAttribute('data-kind'),'');
+      await act('Usar en este proyecto').waitFor();
+    },
+    'una sola consulta a la vez, ninguna fuera del editor, y el final de la descarga se avisa al volver':async()=>{
+      await start('Consultas');let release;speech.held=new Promise(resolve=>{release=resolve;});speech.most=speech.flying=0;
+      const arrived=page.waitForRequest('**/api/models');
+      for(let i=0;i<5;i++)await $('model-toggle').click();
+      await arrived;await page.evaluate(()=>fetch('/api/session'));release();speech.held=null;
+      await inspect('parakeet');await act('Descargar').click();await title('Descargando Parakeet…');assert.equal(speech.most,1,'consultas a la vez');
+      await enterProjects(page);
+      const pass=async()=>{for(let i=0;i<5;i++){await page.clock.runFor(1000);await page.evaluate(()=>fetch('/api/session'));}return speech.requests;};
+      const settled=await pass();assert.equal(await pass(),settled,'sondeo fuera del editor');
+      parakeet.state='installed';await $('continue-project').click();await said('Parakeet descargado');
+      assert.equal(await value(),'Whisper Base');
+      // Also when another project is opened, whose selector is closed.
+      await inspect('turbo');await act('Descargar').click();await title('Descargando');await enterProjects(page);turbo.state='installed';
+      await enter(b);await toast('Whisper Large v3 Turbo descargado');
+    },
+    'volver al mismo proyecto comprueba si su modelo sigue en el equipo':async()=>{
+      await start('Retirado');parakeet.state='installed';await choose('parakeet');await enterProjects(page);
+      parakeet.state='available';await $('continue-project').click();await shows('model-value','Parakeet · No disponible');
+    },
+  };
+  for(const [name,run] of Object.entries(cases)){await run();console.log('PASS: '+name);}
   assert.deepEqual(errors,[]);
   await context.tracing.stop();
 }

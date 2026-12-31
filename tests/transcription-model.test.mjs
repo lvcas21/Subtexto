@@ -87,6 +87,11 @@ test('anuncia cada etapa una vez y distingue cancelar, fallar y terminar', () =>
   // Too late to cancel.
   assert.equal(change('cancelling', 'installed').message, 'Parakeet descargado');
   assert.equal(modelChange('parakeet', parakeet('downloading'), parakeet('available', {error:'Fallo.'})).message, 'No se pudo descargar Parakeet. Fallo.');
+  // Installed by another window when asking for the download.
+  const already = {kind:'error', message:'Este modelo ya está instalado.', status:409};
+  assert.deepEqual(change('downloading', 'installed', already), {outcome:already, message:already.message, final:true});
+  assert.equal(modelDetail('parakeet', parakeet('installed'), {...other, outcome:already}).texts.at(-1), already.message);
+  assert.equal(change('downloading', 'installed', {...already, status:undefined}).message, 'Parakeet descargado');
   assert.equal(change('removing', 'available').message, 'Modelo retirado');
   const refused = {kind:'refused', message:'Otro programa está usando los archivos.'};
   assert.equal(change('removing', 'installed', refused).message, refused.message);

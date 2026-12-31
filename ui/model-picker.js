@@ -3,7 +3,7 @@ import { MODELS, knownModel, modelChange, modelDetail, optionStatus, usable, wor
 const POLL = 500;
 
 // Selector of the speech model: the choice of the open project and the downloads of this computer.
-export function setupModelPicker({request, icon, notify, getModel, setModel}) {
+export function setupModelPicker({request, icon, notify, active, getModel, setModel}) {
   const $ = id => document.getElementById(id);
   const toggle = $('model-toggle'), picker = $('model-picker'), panel = $('model-detail');
   const options = new Map();
@@ -13,7 +13,7 @@ export function setupModelPicker({request, icon, notify, getModel, setModel}) {
   const outcomes = new Map();
   const pending = new Map(); // Requests on their way, until a later list confirms their result.
   const own = new Set(); // Operations started in this window: followed also with the selector closed.
-  let sent = 0, received = 0, timer = null, drawn = '';
+  let current = null, next = null, timer = null, drawn = '';
   const selected = () => knownModel(getModel());
   const visible = () => picker.offsetParent !== null;
 
@@ -146,19 +146,25 @@ export function setupModelPicker({request, icon, notify, getModel, setModel}) {
   }
 
   // Only while something is happening, and someone here is looking at it or started it.
+  // Outside the editor nothing is asked: coming back tells how it ended.
   function follow() {
     clearTimeout(timer);
-    const active = [...shown.values()].some(view => own.has(view.id) || (open && (working(view) || view.inUse || view.state === 'verifying')));
-    if (active) timer = setTimeout(refresh, POLL);
+    if (!active()) return;
+    const pendingWork = [...shown.values()].some(view => own.has(view.id) || (open && (working(view) || view.inUse || view.state === 'verifying')));
+    if (pendingWork) timer = setTimeout(() => { if (active()) refresh(); }, POLL);
   }
 
-  async function refresh() {
+  // One request at a time. Those that arrive meanwhile share a later one, with news of what they did.
+  function refresh() {
     clearTimeout(timer);
-    const number = ++sent;
+    if (!current) return current = load().finally(() => { current = null; });
+    return next ??= current.then(() => { next = null; return refresh(); });
+  }
+
+  async function load() {
+    const answered = [...pending].filter(([, operation]) => operation.answered);
     let answer = null;
     try { answer = await request('/api/models'); } catch { /* Shown in the detail. */ }
-    if (number < received) return Boolean(answer);
-    received = number;
     failed = !answer;
     if (!answer) {
       render();
@@ -166,13 +172,13 @@ export function setupModelPicker({request, icon, notify, getModel, setModel}) {
       return false;
     }
     ({models:list, freeBytes} = answer);
-    for (const [id, operation] of pending) if (operation.answered && number >= operation.answered) pending.delete(id);
+    for (const [id, operation] of answered) if (pending.get(id) === operation) pending.delete(id);
     update();
     return true;
   }
 
   async function operate(id, state, method, path, failure) {
-    const operation = {state, answered:0};
+    const operation = {state, answered:false};
     pending.set(id, operation);
     own.add(id);
     outcomes.delete(id);
@@ -185,10 +191,12 @@ export function setupModelPicker({request, icon, notify, getModel, setModel}) {
       // Without an answer there may not be a later list either.
       if (!error.status) { pending.delete(id); update(); }
     }
-    operation.answered = sent + 1;
+    operation.answered = true;
     await refresh();
     // The state did not change, so nothing else announced it.
-    const {message} = outcomes.get(id) ?? {};
+    const outcome = outcomes.get(id), {message} = outcome ?? {};
+    // It refused an operation that others continue: it will not explain how that one ends.
+    if (outcome?.status && working(shown.get(id))) outcomes.set(id, {...outcome, status:undefined});
     if (message && visible() && (working(shown.get(id)) || usable(shown.get(id)))) setText($('model-status'), message);
   }
 
@@ -200,7 +208,7 @@ export function setupModelPicker({request, icon, notify, getModel, setModel}) {
       setText($('model-status'), 'Modelo elegido: ' + MODELS[id].name);
     },
     'use-base':() => ACTIONS.use('base'),
-    download:id => operate(id, 'downloading', 'POST', '/download', error => error.status === 507 ? {kind:'space'} : {kind:'error', message:error.message}),
+    download:id => operate(id, 'downloading', 'POST', '/download', error => error.status === 507 ? {kind:'space'} : {kind:'error', message:error.message, status:error.status}),
     cancel:id => operate(id, 'cancelling', 'DELETE', '/download', refused),
     remove:id => operate(id, 'removing', 'DELETE', '', refused),
     'ask-remove'() { asking = true; render(); },
@@ -236,9 +244,16 @@ export function setupModelPicker({request, icon, notify, getModel, setModel}) {
       setText($('model-status'), '');
       render();
       follow();
-      if (inspected !== 'base') refresh();
+      if (inspected !== 'base' && active()) refresh();
     },
-    sync() { if (open) refresh(); },
+    // The editor is on screen again: what is known may be old.
+    enter() { if (open || own.size || selected() !== 'base') refresh(); },
+    // The choice changed outside the selector.
+    refresh() {
+      render();
+      if (selected() !== 'base') refresh();
+    },
+    sync() { if (open && active()) refresh(); },
     // If the state cannot be read, the server decides when transcribing.
     async check(id) { return !await refresh() || usable(shown.get(id)); },
     // The preference is kept: the user downloads it again or chooses another one.

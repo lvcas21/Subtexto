@@ -271,12 +271,20 @@ function record(previous = snapshot()) {
   renderButtons();
 }
 
+// Only the entry of a recovered draft has a `choice`: undoing an edit keeps the language and the model.
 function restoreHistory(from, to) {
   if (!from.length) return;
-  to.push(snapshot());
   const prior = from.pop();
+  const {choice} = prior;
+  to.push(choice ? {...snapshot(), choice:{language:state.language, model:knownModel(state.model)}} : snapshot());
   state.captions = prior.captions;
   state.style = prior.style;
+  if (choice) {
+    // A draft without a known model, like those of earlier versions, does not choose one.
+    state.language = $('language').value = choice.language ?? state.language;
+    state.model = choice.model ?? state.model;
+    models.refresh();
+  }
   if (!state.captions.some((item) => item.id === state.selected)) state.selected = null;
   renderEditor();
   save();
@@ -334,7 +342,7 @@ function showView(name) {
   if (!entered) return;
   window.scrollTo(0, 0);
   // Hidden views have no size: the timeline is drawn again when it is shown.
-  if (name === 'editor') { renderTimeline(); focusView(); }
+  if (name === 'editor') { renderTimeline(); focusView(); models.enter(); }
 }
 
 async function goProjects() {
@@ -398,7 +406,8 @@ async function enterProject(id, options) {
   }
   if (draft) {
     const undoable = draft.mediaId === document.mediaId;
-    if (undoable) history.past.push({captions:structuredClone(draft.captions ?? []).map(caption => ({...caption, id:caption.id || newId()})), style:normalizeStyle(draft.style)});
+    if (undoable) history.past.push({captions:structuredClone(draft.captions ?? []).map(caption => ({...caption, id:caption.id || newId()})), style:normalizeStyle(draft.style),
+      choice:{language:draft.language, model:knownModel(draft.model) === draft.model ? draft.model : undefined}});
     renderButtons();
     notify(message + (!copied ? ' Con Deshacer recuperas tu borrador. No hay espacio para copiarlo aparte: se conserva el original y se ofrecerá de nuevo al abrir.' : undoable ? ' Con Deshacer recuperas tu borrador.' : ' Se conserva una copia de tu borrador en este equipo.'), true);
   }
@@ -1076,6 +1085,7 @@ $('project-name').addEventListener('keydown', (event) => { if (event.key === 'En
 $('language').addEventListener('change', (event) => { state.language = event.target.value; save(); });
 const models = setupModelPicker({
   request:json, icon, notify,
+  active:() => view === 'editor',
   getModel:() => state.model,
   setModel:id => { state.model = id; save(); },
 });
@@ -1484,7 +1494,7 @@ async function generate() {
     models.sync();
   }
   // The model may have been removed or found damaged: Base or another download solve it.
-  if (failed && model !== 'base' && !await models.check(model) && choosing(projectId, model)
+  if (failed && model !== 'base' && choosing(projectId, model) && !await models.check(model) && choosing(projectId, model)
       && !document.activeElement.matches('input,textarea,select')) models.reveal();
 }
 

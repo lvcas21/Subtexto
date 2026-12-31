@@ -126,7 +126,11 @@ export function modelChange(id, before, after, outcome = null, freeBytes = null)
       : {outcome, message:usable(after) ? '' : 'Modelo retirado', final:true};
   }
   if (!DOWNLOADING.includes(before.state)) return {outcome:null, message:''};
-  if (usable(after)) return {outcome:null, message:name + ' descargado', final:true};
+  if (usable(after)) {
+    // Another window finished first: the refusal is information, not a failure.
+    return outcome?.status === 409 ? {outcome, message:outcome.message, final:true}
+      : {outcome:null, message:name + ' descargado', final:true};
+  }
   // Without a reason, it was cancelled: here or in another window.
   outcome ??= after.error ? null : {kind:'cancelled'};
   if (outcome?.kind === 'cancelled') return {outcome, message:'Descarga cancelada', final:true};
