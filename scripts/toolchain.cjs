@@ -3,7 +3,17 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
-const tools = path.join(root, '.tools');
+// En un worktree, .git es un archivo que apunta a la copia principal.
+function findMainRoot() {
+  const marker = path.join(root, '.git');
+  if (!fs.existsSync(marker) || !fs.statSync(marker).isFile()) return root;
+  const gitdir = fs.readFileSync(marker, 'utf8').match(/^gitdir:\s*(.+?)\s*$/m)?.[1];
+  const worktrees = gitdir && path.dirname(path.resolve(root, gitdir));
+  return worktrees && path.basename(worktrees) === 'worktrees' ? path.resolve(worktrees, '../..') : root;
+}
+const mainRoot = findMainRoot();
+const localTools = path.join(root, '.tools');
+const tools = fs.existsSync(path.join(localTools, 'cargo')) ? localTools : path.join(mainRoot, '.tools');
 const windows = process.platform === 'win32';
 const localCargo = path.join(tools, 'cargo', 'bin', windows ? 'cargo.exe' : 'cargo');
 const env = { ...process.env };
@@ -32,4 +42,4 @@ if (fs.existsSync(localCargo)) {
   if (windows && fs.existsSync(path.join(binutils, 'dlltool.exe'))) entries.unshift(binutils);
   env.PATH = entries.join(path.delimiter) + path.delimiter + (env.PATH || env.Path || '');
 }
-module.exports = { root, cargo, env };
+module.exports = { root, mainRoot, cargo, env };
