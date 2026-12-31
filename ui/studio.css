@@ -50,7 +50,17 @@ i svg{display:block;width:100%;height:100%}
 .save-status{display:flex;align-items:center;gap:7px;color:#a9a8b6;margin-bottom:4px;font-size:11px;white-space:nowrap}
 .save-status span{width:6px;height:6px;border-radius:50%;background:#6cdaa8;box-shadow:0 0 7px #6cdaa84a}
 .save-status.busy span{background:#d0a3ff;box-shadow:0 0 7px #d0a3ff72}
+.save-status button{height:auto;padding:0 0 0 4px;font-size:11px;color:var(--accent);text-decoration:underline}
+.activity{position:sticky;top:10px;z-index:4;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px 16px;margin-bottom:16px;padding:12px 16px;border:1px solid #604879;border-radius:var(--radius);background:#251d33;color:#eee8fc;box-shadow:0 8px 24px #03010566}
+.activity strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.activity p{color:#d0c1e6;font-size:12px;overflow-wrap:anywhere;white-space:pre-line;max-height:110px;overflow:auto}
+.activity progress{grid-column:1/-1}
+.activity-actions{display:flex;gap:8px}
+.activity.error{background:#3b2433;border-color:#70435c}
+.activity.error p,.task-progress.error,.operation-error,.library-status.error{color:#ffd5df}
+.operation-error{margin-top:12px;font-size:12px;overflow-wrap:anywhere;max-height:110px;overflow:auto}
 .editor-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(350px,32.6%);gap:16px}
+.editor-grid[inert]{opacity:.55}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);min-width:0;overflow:hidden;box-shadow:0 4px 14px #09090e26}
 .preview-card,.inspector{height:clamp(418px,54.8vh,600px)}
 .preview-card{display:flex;flex-direction:column}
@@ -136,7 +146,10 @@ input[type="range"]::-moz-range-thumb{width:10px;height:10px;background:#c3aefa;
 .inspector-footer .button i{width:14px;height:14px}
 .inspector-footer>span{color:var(--quiet);font-size:10px;white-space:nowrap}
 .task-progress{margin:0 14px 9px;padding:5px 8px 8px;border:1px solid #493660;background:#251d33;border-radius:7px;color:#ded0f5;font-size:11px}
-.task-progress>div{display:flex;justify-content:space-between;align-items:center}
+.task-progress>div{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.task-progress>div span{flex:1;min-width:0;overflow-wrap:anywhere;max-height:80px;overflow:auto}
+.task-progress.error{background:#3b2433;border-color:#70435c}
+.task-progress .button{height:24px;color:var(--accent)}
 progress{display:block;appearance:none;width:100%;height:5px;border:0;border-radius:8px;overflow:hidden;background:#413553;accent-color:var(--purple)}
 progress::-webkit-progress-bar{background:#413553}
 progress::-webkit-progress-value{background:#b69afa}
@@ -291,6 +304,8 @@ kbd{display:inline-block;background:#30263e;border:1px solid #554367;border-radi
 .library-toolbar, .library-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .library-toolbar { margin: 20px 0 12px; }
 .library-toolbar select { padding: 8px; border-radius: 8px; }
+.library-status { color: var(--accent); font-size: 12px; margin: 10px 0; min-height: 18px; overflow-wrap: anywhere; }
+.library-project progress { margin: -6px 0 12px; }
 .library-project { border-top: 1px solid #34343f; padding: 18px 0; }
 .library-project h3 { margin: 0 0 6px; overflow-wrap: anywhere; }
 .library-project p { color: #a8a8b8; font-size: 12px; margin: 0 0 12px; }
