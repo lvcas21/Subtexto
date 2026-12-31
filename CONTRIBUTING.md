@@ -13,11 +13,16 @@ Integrar primero sus dependencias cuando sea necesario.
    y añadir una regresión para los problemas encontrados.
 6. Esperar los checks Rust format, Editor tests, Windows quality y Media and browser tests
    del último commit. Resolver las conversaciones pendientes.
-7. El propietario decide el squash. Eliminar la rama y pasar el issue a Hecho al integrar.
+7. Con la revisión y los checks listos, dejar la PR abierta para que `lvcas21`
+   revise la versión final. El propietario hace el squash o autoriza explícitamente
+   que Codex lo haga para esa PR. Si el diff cambia después del visto bueno,
+   presentar la nueva versión al propietario antes de integrarla.
+8. Eliminar la rama y pasar el issue a Hecho al integrar.
 
-Main requiere PR y comprobaciones aprobadas. Con un único mantenedor no exigimos
-una aprobación de otro usuario, ya que GitHub impide aprobar la propia PR.
-No hay auto-merge. La revisión del diff sigue siendo necesaria junto con las pruebas.
+La regla de `main` bloquea los pushes directos y exige PR, checks aprobados y
+merge por squash. El merge automático está desactivado. El visto bueno del
+propietario es parte del flujo de trabajo. GitHub exige cero aprobaciones formales
+mientras haya un solo mantenedor, porque el autor no puede aprobar su propia PR.
 
 ## Verificación local
 
