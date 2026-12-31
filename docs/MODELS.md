@@ -5,8 +5,8 @@ Turbo y Parakeet se descargan solo cuando el usuario lo pide. Una vez instalados
 funcionan sin red ni cuenta. La descarga únicamente pide el archivo: no envía audio,
 proyectos ni datos del equipo.
 
-El servidor puede transcribir con los tres. El editor sigue usando Base hasta que tenga el
-selector (#39). El motor de Parakeet solo funciona en Windows x64.
+El modelo se elige en el editor, para cada proyecto. El motor de Parakeet solo funciona
+en Windows x64.
 
 ## Catálogo
 
@@ -125,6 +125,24 @@ Los estados son `available`, `downloading`, `extracting`, `activating`, `cancell
 motivo en `error`. Se responde 409 si el modelo está en uso, su carpeta es ajena,
 tiene otra operación en curso o se está instalando una actualización; 404 si no existe
 o no está instalado, y 507 si no hay espacio.
+
+## Selector
+
+La fila «Modelo» del panel Subtítulos reúne la elección, la descarga y la retirada. Los
+textos y las acciones de cada estado están en `ui/transcription-model.js`, sin DOM, y el
+panel en `ui/model-picker.js`.
+
+- Descargar no cambia el modelo del proyecto: hay que pulsar «Usar en este proyecto».
+- El estado se consulta al abrir el selector, al abrir un proyecto que no usa Base, al
+  pulsar «Generar subtítulos» con otro modelo y después de cada operación. Solo se repite
+  mientras hay una operación o un modelo en uso. Otra ventana lo refleja al abrir su selector.
+- Si el modelo del proyecto no está o está dañado, se muestra «No disponible» y Generar
+  abre el selector, que ofrece Base o volver a descargarlo. La preferencia no cambia sola.
+- Con Parakeet se envía `auto` y se conserva el idioma elegido para Whisper.
+- Un resultado vacío se explica junto al botón y no reemplaza los subtítulos.
+
+`npm run test:models` prueba el flujo en el navegador con las descargas y el reconocimiento
+simulados; los proyectos, la vista previa y la exportación son reales.
 
 ## Transcribir con un modelo
 

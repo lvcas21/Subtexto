@@ -115,9 +115,22 @@
             <div class="transcript-title"><h2>Transcripción</h2><span class="count" id="caption-count">0</span></div>
             <button id="generate" class="button generate" type="button"><i data-icon="sparkles"></i> Generar subtítulos</button>
           </div>
-          <div class="language-row">
-            <label for="language"><i data-icon="globe"></i> Idioma del video</label>
+          <div id="transcription-settings" class="transcription-settings"><div class="language-row">
+            <label id="language-label" for="language"><i data-icon="globe"></i> Idioma del video</label>
             <div class="select-shell"><select id="language"><option value="es">Español</option><option value="auto">Detectar automáticamente</option><option value="en">Inglés</option><option value="pt">Portugués</option><option value="fr">Francés</option><option value="it">Italiano</option><option value="de">Alemán</option></select><i data-icon="chevron"></i></div>
+            <input id="automatic-language" class="automatic-language" value="Detección automática" aria-describedby="language-note" readonly hidden>
+          </div>
+            <p id="language-note" hidden>Parakeet detecta el idioma automáticamente. Tu elección se conserva para Whisper.</p>
+            <div class="model-row">
+              <span id="model-label"><i data-icon="audio"></i> Modelo</span>
+              <button id="model-toggle" class="model-toggle" type="button" aria-expanded="false" aria-controls="model-picker" aria-labelledby="model-label model-value"><span id="model-value">Whisper Base</span><i data-icon="chevron"></i></button>
+            </div>
+            <div id="model-picker" hidden>
+              <div id="model-options" role="group" aria-label="Modelos de transcripción"></div>
+              <div id="model-detail" role="region" aria-labelledby="model-detail-title"></div>
+              <p class="model-footnote">El cambio se aplica al generar de nuevo.</p>
+            </div>
+            <span id="model-status" class="sr-only" role="status"></span>
           </div>
           <div id="task-progress" class="task-progress" hidden>
             <div><span id="task-label" aria-live="polite">Preparando reconocimiento…</span><button id="task-retry" class="button plain" type="button" hidden>Reintentar</button><button id="cancel-task" class="icon-btn tiny" type="button" title="Cancelar reconocimiento" aria-label="Cancelar reconocimiento"><i data-icon="close"></i></button></div>

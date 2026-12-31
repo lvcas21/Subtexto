@@ -36,9 +36,13 @@ reintentar, e instalarla tras guardar y confirmar el reinicio. La versión 1.4.0
 necesita una primera instalación manual para incorporar este actualizador.
 Consulta [actualizaciones firmadas](docs/UPDATES.md).
 
-Las nuevas transcripciones guardan los tiempos de cada palabra de Whisper, incluidas sus pausas. En texto manual, texto corregido o transcripciones anteriores se distribuyen tiempos aproximados y se muestra un aviso. Volver a generar obtiene tiempos nuevos de la voz. Al mover o cambiar la duración de una frase se reajustan sus tiempos de palabras.
+Las nuevas transcripciones guardan los tiempos de cada palabra reconocida, incluidas sus pausas. En texto manual, texto corregido o transcripciones anteriores se distribuyen tiempos aproximados y se muestra un aviso. Volver a generar obtiene tiempos nuevos de la voz. Al mover o cambiar la duración de una frase se reajustan sus tiempos de palabras.
 
 El **MP4** conserva posición, fuente y resaltado. El **SRT** conserva texto y tiempos; en modo palabra a palabra exporta una entrada por palabra. SRT no incluye posición, tipografía ni resaltado.
+
+## Modelo de transcripción
+
+En **Subtítulos**, la fila **Modelo** elige con qué se transcribe cada proyecto. Whisper Base viene incluido. Parakeet, más rápido y con detección automática del idioma, y Whisper Large v3 Turbo, de mayor capacidad y muy lento en la mayoría de los equipos, se descargan desde ahí y después funcionan sin conexión. El cambio se aplica al volver a generar. Consulta [modelos descargables](docs/MODELS.md).
 
 ## Eliminar silencios
 
@@ -61,6 +65,7 @@ npm test        # pruebas del núcleo
 npm run test:media # prueba real con FFmpeg, Whisper y el video incluido
 npm run test:ui  # Chrome: arrastre, guardado, modos y MP4 igual a la vista previa
 npm run test:silence # cortes reales, sincronización, cancelación y restauración
+npm run test:models # selector, descarga y uso de los modelos de transcripción
 npm run test:projects # guardado, migración, reinicio y recuperación de proyectos
 npm run check   # comprobar núcleo y escritorio
 npm run build   # ejecutable de escritorio en target/release

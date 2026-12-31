@@ -1,4 +1,5 @@
 //! Durable editor documents. Media manifests remain immutable and independently addressable.
+use crate::models::ModelId;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{
@@ -306,6 +307,10 @@ impl Store {
         value["captions"] = json!(normalized);
         value["style"] = json!({"preset":style.preset,"size":style.size,"font":font,"mode":style.mode,"highlight":style.highlight,"x":style.x,"y":style.y,"position":"custom"});
         value["language"] = json!(language);
+        // Optional: without a known model, the stored one stays, also if it is of a later version.
+        if let Some(model) = body["model"].as_str().and_then(ModelId::parse) {
+            value["model"] = json!(model);
+        }
         value["current"] = json!(current);
         value["selected"] = body["selected"]
             .as_str()
@@ -525,6 +530,45 @@ mod tests {
                 font.family
             );
         }
+    }
+
+    #[tokio::test]
+    async fn the_model_is_optional_and_survives_clients_that_do_not_know_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4().to_string();
+        fixture(temp.path(), &id, None).await;
+        let store = Store::new(temp.path().into());
+        // A document of version 1.5.0 has no model, and saving it adds none.
+        let saved = store.save(&id, &draft(0, "Uno")).await.unwrap();
+        assert!(saved.get("model").is_none());
+        let mut chosen = draft(1, "Dos");
+        chosen["model"] = json!("parakeet");
+        let saved = store.save(&id, &chosen).await.unwrap();
+        assert_eq!(saved["model"], "parakeet");
+        assert_eq!(saved["language"], "en");
+        // Version 1.5.0 sends no model.
+        let saved = store.save(&id, &draft(2, "Tres")).await.unwrap();
+        assert_eq!(saved["model"], "parakeet");
+        // Neither archiving, restoring nor duplicating lose it.
+        for (revision, state) in [(3, "archived"), (4, "trash"), (5, "active")] {
+            let change = json!({"revision":revision,"state":state});
+            let changed = store.manage(&id, &change).await.unwrap();
+            assert_eq!(changed["model"], "parakeet", "{state}");
+        }
+        let folder = temp.path().join("projects").join(&id);
+        fs::write(folder.join("source.mp4"), "video").await.unwrap();
+        assert_eq!(store.duplicate(&id).await.unwrap()["model"], "parakeet");
+        // An unknown value, for example of a later version, is neither accepted nor lost.
+        chosen["revision"] = json!(6);
+        chosen["model"] = json!("otro");
+        let mut saved = store.save(&id, &chosen).await.unwrap();
+        assert_eq!(saved["model"], "parakeet");
+        saved["model"] = json!("futuro");
+        fs::write(folder.join("editor.json"), saved.to_string())
+            .await
+            .unwrap();
+        let saved = store.save(&id, &saved).await.unwrap();
+        assert_eq!(saved["model"], "futuro");
     }
 
     #[tokio::test]

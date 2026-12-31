@@ -2,13 +2,20 @@
 
 El editor guarda automáticamente sus cambios mediante Rust. Cada proyecto lógico
 tiene un documento editor.json, con schemaVersion 1, dentro de su carpeta de datos.
-Conserva nombre, subtítulos y palabras, estilo, idioma, selección, posición de
-reproducción, fechas y la versión de medios activa.
+Conserva nombre, subtítulos y palabras, estilo, idioma, modelo de transcripción,
+selección, posición de reproducción, fechas y la versión de medios activa.
 
 Los archivos project.json existentes conservan los metadatos de medios. No se
 reescriben para guardar las ediciones. Los cortes de silencios pueden tener un
 identificador físico diferente, pero pertenecen al mismo proyecto lógico siguiendo
 la relación original. La restauración selecciona de nuevo los medios anteriores.
+
+El campo `model` es opcional: `base`, `parakeet` o `turbo`. Si falta o su valor es
+desconocido se usa Whisper Base, sin reescribirlo hasta que el usuario elija otro. No
+cambia schemaVersion ni necesita migración: la versión 1.5.0 abre el proyecto, ignora el
+campo y lo conserva al guardar. Un guardado sin `model` mantiene el que había en el disco.
+Duplicar, archivar, restaurar, cortar silencios y cambiar de video también lo conservan.
+Que el modelo no esté en el equipo no cambia la preferencia.
 
 ## Guardado y recuperación
 
@@ -122,8 +129,10 @@ POST /api/library crea un proyecto vacío. PATCH /api/library/{id} exige revisi�
 generación esperadas; POST /api/library/{id}/duplicate crea una copia independiente.
 La importación admite projectId, revision y mode para reemplazar o revincular medios.
 
-Puede abrirse otro proyecto durante una transcripción. El resultado se guarda en
-su proyecto de origen si sus subtítulos y video siguen siendo los mismos. Ante un
+Al confirmar una transcripción se fijan su proyecto, su modelo y su idioma: cambiarlos
+después solo afecta a la siguiente. Puede abrirse otro proyecto durante una
+transcripción. El resultado se guarda en su proyecto de origen si sus subtítulos y
+video siguen siendo los mismos. Ante un
 cambio o un guardado fallido, se conserva un resultado pendiente en el navegador y se ofrece aplicarlo
 al reabrir. Con el proyecto en pantalla, las correcciones hechas mientras tanto también
 se conservan y se pregunta antes de reemplazarlas. El resultado se olvida solo cuando
