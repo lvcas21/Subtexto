@@ -26,8 +26,18 @@ la relación original. La restauración selecciona de nuevo los medios anteriore
   cambios pendientes tras una interrupción se recuperan cuando su revisión coincide
   con el disco o continúan una escritura anterior del mismo editor.
 - Ante un conflicto se prioriza el disco y se conserva el borrador en una entrada
-  subtexto-conflict-v2 del almacenamiento del navegador. Un fallo de apertura conserva
-  el borrador pendiente en subtexto-recovery-v2 antes de mostrar el ejemplo.
+  subtexto-conflict-v2 del almacenamiento del navegador. Si el video es el mismo,
+  Deshacer también recupera ese borrador. Durante la edición, el conflicto se distingue
+  de un fallo de guardado y ofrece cargar la versión del disco.
+- Al iniciar se recuperan los borradores interrumpidos de todos los proyectos, y de
+  nuevo al abrir cada uno. Si el disco rechaza un borrador, se pide confirmación antes
+  de abrir la versión guardada y se conserva una copia en subtexto-recovery-v2.
+- Mientras un borrador recuperado no pueda guardarse, el proyecto no se puede renombrar,
+  duplicar, archivar, enviar a la papelera ni cambiar de video desde la lista: primero
+  hay que abrirlo. Una apertura fallida deja el borrador donde estaba.
+- Una respuesta del servidor solo reemplaza en la caché el borrador que confirma. El que
+  dejó otra pestaña se conserva y, si se sigue editando, se copia aparte. Si no hay
+  espacio para la copia, se mantiene el original y se avisa.
 - Una importación en curso marca su carpeta con import.partial hasta quedar guardada.
   Al iniciar se eliminan solo las carpetas con esa marca y sin project.json, que
   corresponden a importaciones interrumpidas al cerrar la aplicación.
@@ -47,7 +57,7 @@ Un borrador antiguo no sobrescribe un proyecto que ya
 tenga cambios guardados en disco. No se pueden recuperar correcciones que nunca
 se guardaron y que tampoco permanezcan en el navegador.
 
-La sesión activa se guarda en session.json. Una ventana nueva puede reabrir el
+La sesión activa se guarda en session.json. Una ventana nueva ofrece continuar el
 proyecto activo sin depender de su localStorage. Se conservan las rutas de datos
 anteriores del servidor y de Tauri. No se borran videos ni variantes al migrar.
 
@@ -65,21 +75,39 @@ Las rutas de reproducción, exportación y transcripción mantienen los identifi
 físicos de medios. Los trabajos informan projectId para asociar cada respuesta a su
 video y el editor evita aplicar una transcripción tardía al proyecto equivocado.
 
-La pantalla de biblioteca y sus acciones de abrir, renombrar, duplicar y archivar
-corresponden a P2. P1 aporta el guardado y las rutas que utilizará esa pantalla.
-
 ## Pruebas
 
-npm run test:projects prueba la migración, guardados fallidos, reapertura tras
+npm run test:projects prueba las vistas y su navegación, la migración, guardados fallidos, reapertura tras
 reiniciar Rust con un navegador sin caché, separación A/B y conflictos HTTP 409.
 El mismo script se ejecuta en el check Media and browser tests. Los tests Rust
 también cubren respaldos, escrituras fallidas, concurrencia, esquemas futuros y
 agrupación/restauración de versiones de medios.
 
+## Vistas y navegación (V1)
+
+La interfaz tiene dos vistas en el mismo documento, sin enrutador:
+
+    Proyectos ── crear, abrir, importar o continuar ──▶ Editor
+        ▲                                                 │
+        └────────── Volver a Proyectos o el logo ─────────┘
+
+- La aplicación arranca siempre en Proyectos. Si la última sesión es válida ofrece
+  «Continuar "nombre"»; sin proyectos ofrece crear, importar o abrir el ejemplo.
+- Salir del editor termina la edición enfocada, pausa, guarda y espera al disco. Si el
+  guardado falla o hay un conflicto, se permanece en el editor con los cambios.
+- Los cambios de vista y de proyecto se ejecutan en orden, uno a la vez. Volver al
+  mismo proyecto conserva su historial de deshacer.
+- La importación, la exportación, los cortes y la restauración se quedan donde
+  empezaron hasta terminar o cancelar. La transcripción permite navegar.
+- Los diálogos quedan para confirmaciones y tareas acotadas. Escape solo cierra el
+  diálogo activo, nunca cambia de vista.
+- Una actualización puede instalarse desde cualquiera de las dos vistas.
+
 ## Biblioteca de proyectos (P2)
 
-Proyectos permite crear un proyecto vacío, adjuntar un video, abrir, renombrar,
-duplicar, archivar y mover a una papelera recuperable. Duplicar copia los medios:
+La vista Proyectos permite buscar por nombre, sin distinguir acentos ni mayúsculas,
+crear un proyecto vacío, adjuntar un video, abrir, renombrar, duplicar, archivar y
+mover a una papelera recuperable. Duplicar copia los medios:
 los cambios del original no afectan a la copia. La copia comienza con el estado
 actual; el historial de versiones permanece en el proyecto original.
 
@@ -96,8 +124,10 @@ La importación admite projectId, revision y mode para reemplazar o revincular m
 
 Puede abrirse otro proyecto durante una transcripción. El resultado se guarda en
 su proyecto de origen si sus subtítulos y video siguen siendo los mismos. Ante un
-conflicto, se conserva un resultado pendiente en el navegador y se ofrece aplicarlo
-al reabrir. Los cortes y exportaciones mantienen sus diálogos de progreso hasta
+cambio o un guardado fallido, se conserva un resultado pendiente en el navegador y se ofrece aplicarlo
+al reabrir. Con el proyecto en pantalla, las correcciones hechas mientras tanto también
+se conservan y se pregunta antes de reemplazarlas. El resultado se olvida solo cuando
+el disco confirma su guardado. Los cortes y exportaciones mantienen sus diálogos de progreso hasta
 terminar; sus operaciones incompatibles se bloquean sobre el mismo proyecto.
 
 ## Ventana de subtítulos (T1)

@@ -11,8 +11,8 @@ Para trabajar en una tarea: [ramas por issue, PRs y revisión de código](CONTRI
 El editor guarda los cambios de cada proyecto en disco mediante Rust. Conserva
 una caché de recuperación en el navegador y migra el borrador anterior cuando
 corresponde. Consulta [persistencia y recuperación de proyectos](docs/PROJECTS.md).
-En **Proyectos** puedes crear, abrir, renombrar, duplicar y archivar proyectos,
-o enviarlos a una papelera recuperable. Cada proyecto tiene un video. Puedes
+La aplicación arranca en **Proyectos**, donde puedes buscar, crear, abrir, renombrar,
+duplicar y archivar proyectos, o enviarlos a una papelera recuperable. Cada proyecto tiene un video. Puedes
 reemplazarlo explícitamente o revincularlo si falta, conservando sus datos.
 
 En **Estilo** puedes elegir **Frase a frase**, **Palabra a palabra** o **Frase con palabra resaltada**. El último modo mantiene visible la frase y colorea únicamente la palabra que se está diciendo; el color es editable.
@@ -59,7 +59,7 @@ npm start       # servidor Rust en http://127.0.0.1:3000
 npm run desktop # ventana Tauri con el servidor Rust integrado
 npm test        # pruebas del núcleo
 npm run test:media # prueba real con FFmpeg, Whisper y el video incluido
-npm run test:ui  # Chrome: arrastre, guardado, modos y exportación real
+npm run test:ui  # Chrome: arrastre, guardado, modos y MP4 igual a la vista previa
 npm run test:silence # cortes reales, sincronización, cancelación y restauración
 npm run test:projects # guardado, migración, reinicio y recuperación de proyectos
 npm run check   # comprobar núcleo y escritorio

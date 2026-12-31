@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),net=require('node:net');
 const {spawn}=require('node:child_process');
 const {chromium}=require('playwright');
-const {root,captureFailure}=require('./test-runtime.cjs');
+const {root,captureFailure,enterEditor}=require('./test-runtime.cjs');
 const output=path.join(root,'test-output','desktop-'+Date.now());fs.mkdirSync(output,{recursive:true});
 let child,browser;
 async function free(port){return new Promise((resolve,reject)=>{const socket=net.createServer();socket.once('error',()=>reject(Error('Test port '+port+' is occupied; existing applications were left running.')));socket.listen(port,'127.0.0.1',()=>socket.close(resolve));});}
@@ -30,6 +30,7 @@ async function main(){
     await new Promise(resolve=>setTimeout(resolve,100));
   }
   assert(page,'Local editor WebView was not found');
+  await page.locator('#projects-view').waitFor({state:'visible'});await enterEditor(page);
   await page.waitForFunction(()=>document.getElementById('save-status')?.dataset.projectId==='demo');
   const status=await page.evaluate(()=>window.__SUBTEXTO_UPDATER__.status());assert(['idle','checking','current','error','available'].includes(status.phase));assert.equal(status.currentVersion,require('../package.json').version);
   const installedVersion=page.locator('#installed-version');
