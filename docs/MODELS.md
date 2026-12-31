@@ -71,9 +71,14 @@ Las actualizaciones no la modifican.
 | `.removed-<modelo>-<uuid>` | Modelo retirado, pendiente de borrar |
 | `<modelo>.lock` | Coordina los procesos que comparten la carpeta |
 
-Subtexto solo borra lo que creó: las carpetas con el nombre exacto de una versión del
-catálogo y las temporales que contienen su marca, un archivo `.subtexto`. Cualquier otra
-carpeta se conserva, aunque el nombre se parezca.
+Subtexto solo usa y borra lo que creó. La instalación escribe en cada modelo la marca
+`.subtexto-modelo`, con el nombre de su carpeta, antes de activarlo. Las carpetas
+temporales llevan otra distinta, `.subtexto`. Un enlace o una unión de directorio nunca
+se sigue, aunque contenga las marcas.
+
+Si en el lugar de un modelo hay una carpeta sin su marca, no se usa ni se modifica: el
+modelo sigue como `available`, y `error` y las operaciones indican la ruta que hay que
+mover.
 
 ## Instalación
 
@@ -117,9 +122,9 @@ cambio que conserve el tamaño y la fecha dentro de la misma ejecución.
 
 Los estados son `available`, `downloading`, `extracting`, `activating`, `cancelling`,
 `installed`, `verifying`, `damaged` y `removing`. Un fallo vuelve a `available` con el
-motivo en `error`. Se responde 409 si el modelo está en uso, tiene otra operación en
-curso o se está instalando una actualización; 404 si no existe o no está instalado, y
-507 si no hay espacio.
+motivo en `error`. Se responde 409 si el modelo está en uso, su carpeta es ajena,
+tiene otra operación en curso o se está instalando una actualización; 404 si no existe
+o no está instalado, y 507 si no hay espacio.
 
 ## Transcribir con un modelo
 
@@ -136,6 +141,7 @@ Sin `model`, o con `null`, se usa Base. Nunca se cambia un modelo por otro:
 | 202 | En curso; el estado del trabajo incluye `model` |
 | 400 | El modelo no existe |
 | 404 | No está instalado, está incompleto o se sabe que está dañado |
+| 409 | En su lugar hay una carpeta ajena, o el proyecto tiene otro proceso en curso |
 | 422 | `parakeet`, hasta #37 |
 | 429 | Ya hay otra transcripción con un modelo descargable, o dos trabajos en curso |
 
