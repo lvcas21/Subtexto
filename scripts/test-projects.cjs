@@ -149,6 +149,60 @@ async function views(file){
   await enterProjects(page);assert.equal((await editor(c)).captions[0].text,'Mi borrador');
   console.log('PASS: un guardado fallido o en conflicto mantiene el editor y conserva el borrador');
 
+  // Leaving the text saves again: the notice must keep its button under a press that has already begun.
+  await openCard(page,c);
+  const noticed=()=>page.waitForFunction(()=>document.getElementById('toast').textContent),unnoticed=()=>page.evaluate(()=>{document.getElementById('toast').textContent='';});
+  // The cursor is in the text and the pointer on the button, right before pressing it.
+  const armed=async(button,way)=>assert.deepEqual([await focused(page)===undefined&&await text().evaluate(input=>input===document.activeElement),await button.count()===1&&await button.evaluate(node=>node.matches(':hover'))],[true,true],'foco y botón antes de pulsar: '+way);
+  const savedNotice=()=>page.waitForFunction(()=>document.getElementById('save-status').textContent.includes('Cambios guardados'));
+  for(const way of ['clic','clic mantenido','teclado']){
+    await put(await editor(c),{captions:cue('Disco: '+way)});
+    await text().fill('Borrador');await loadDisk.waitFor();await loadDisk.hover();
+    // A single edit, and so a single save, after clearing the notice of the previous one.
+    await unnoticed();await text().fill('Borrador hasta el '+way);
+    if(way==='clic'){await armed(loadDisk,way);await page.mouse.down();await page.mouse.up();}
+    else{
+      // The automatic save is rejected again before the button is released, or pressed with the keyboard.
+      await noticed();await unnoticed();await armed(loadDisk,way);
+      if(way==='teclado'){await loadDisk.focus();await noticed();await page.keyboard.press('Enter');}
+      else{await page.mouse.down();await noticed();await page.mouse.up();}
+    }
+    await page.waitForFunction(way=>document.querySelector('#caption-list textarea').value==='Disco: '+way,way);
+    await savedNotice();assert.equal((await editor(c)).captions[0].text,'Disco: '+way);
+    await $('undo').click();assert.equal(await text().inputValue(),'Borrador hasta el '+way);await saved(page);
+    assert.equal((await editor(c)).captions[0].text,'Borrador hasta el '+way);
+  }
+  const again=$('save-status').getByRole('button',{name:'Reintentar'});
+  await failPut();await unnoticed();await text().fill('Reintento');await again.waitFor();await again.hover();
+  await unnoticed();await text().fill('Reintento con un clic');await noticed();await unnoticed();await armed(again,'reintentar');
+  await page.mouse.down();await noticed();await allowPut();await page.mouse.up();
+  await savedNotice();assert(await $('toast').isHidden(),'aviso del fallo tras guardar');
+  assert.equal((await editor(c)).captions[0].text,'Reintento con un clic');
+  // The notice of the failure goes away once saved, also on the way to Proyectos. Any other one stays.
+  await failPut();await text().fill('Al salir');await again.waitFor();
+  await $('projects-button').click();await page.waitForFunction(()=>document.getElementById('toast').textContent.includes('Sigues en el editor'));
+  await allowPut();await enterProjects(page);assert(await $('toast').isHidden(),'aviso del fallo en Proyectos');
+  assert.equal((await editor(c)).captions[0].text,'Al salir');
+  await openCard(page,c);await failPut();await text().fill('Otro aviso');await again.waitFor();
+  await page.getByLabel('Inicio del subtítulo 1',{exact:true}).fill('x');await page.keyboard.press('Enter');
+  await page.waitForFunction(()=>document.getElementById('toast').textContent.includes('Ingresa un tiempo válido'));
+  await allowPut();await again.click();await savedNotice();assert(await $('toast').isVisible(),'un aviso distinto permanece');
+  // While the version on disk loads, its button waits; if the loading fails, it can be used again.
+  const {revision}=await put(await editor(c),{captions:cue('Una sola carga')});await text().fill('Carga lenta');await loadDisk.waitFor();
+  for(const fails of [true,false]){
+    let answer,asked;const held=new Promise(resolve=>{answer=resolve;}),reached=new Promise(resolve=>{asked=resolve;});
+    await page.route('**/api/session',async route=>{asked();await held;await(fails?route.fulfill({status:500,json:{error:'Carga interrumpida.'}}):route.continue());},{times:1});
+    await loadDisk.click();await reached;
+    assert(await loadDisk.isDisabled(),'carga en curso');await loadDisk.click({force:true});answer();
+    if(fails)await page.waitForFunction(()=>document.getElementById('toast').textContent==='Carga interrumpida.');
+  }
+  await page.waitForFunction(()=>document.querySelector('#caption-list textarea').value==='Una sola carga');
+  // Leaving waits its turn behind any other loading.
+  await enterProjects(page);assert.equal((await editor(c)).revision,revision,'una sola carga');
+  await openCard(page,c);await $('undo').click();assert.equal(await text().inputValue(),'Carga lenta');await saved(page);
+  await enterProjects(page);
+  console.log('PASS: el primer clic en las acciones del aviso se aplica con el cursor en un subtítulo, una sola vez, y el aviso del fallo se retira al guardar');
+
   // Interrupted drafts of any project, not only the last one.
   const keep=(document,change)=>page.evaluate(([document,change])=>localStorage.setItem('subtexto-draft-v2:'+document.projectId,JSON.stringify({...document,id:document.mediaId,storageVersion:2,writerId:'interrumpido',sequence:5,dirty:true,...change})),[document,change]);
   await keep(await editor(d),{captions:cue('Recuperado D')});
