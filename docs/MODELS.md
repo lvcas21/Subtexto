@@ -5,8 +5,8 @@ Turbo y Parakeet se descargan solo cuando el usuario lo pide. Una vez instalados
 funcionan sin red ni cuenta. La descarga únicamente pide el archivo: no envía audio,
 proyectos ni datos del equipo.
 
-Por ahora el editor sigue transcribiendo con Base. Usar Turbo corresponde a #38,
-Parakeet a #37 y el selector a #39.
+El servidor puede transcribir con Base y con Turbo. El editor sigue usando Base hasta
+que tenga el selector (#39), y Parakeet todavía no transcribe (#37).
 
 ## Catálogo
 
@@ -121,19 +121,53 @@ motivo en `error`. Se responde 409 si el modelo está en uso, tiene otra operaci
 curso o se está instalando una actualización; 404 si no existe o no está instalado, y
 507 si no hay espacio.
 
+## Transcribir con un modelo
+
+`POST /api/projects/{id}/transcribe` acepta `model`, junto a `language`:
+
+```json
+{"language":"es","model":"turbo"}
+```
+
+Sin `model`, o con `null`, se usa Base. Nunca se cambia un modelo por otro:
+
+| Respuesta | Motivo |
+| --- | --- |
+| 202 | En curso; el estado del trabajo incluye `model` |
+| 400 | El modelo no existe |
+| 404 | No está instalado, está incompleto o se sabe que está dañado |
+| 422 | `parakeet`, hasta #37 |
+| 429 | Ya hay otra transcripción con un modelo descargable, o dos trabajos en curso |
+
+El trabajo pasa por «Comprobando el modelo…», «Preparando el audio…» y «Reconociendo la
+voz con Whisper Turbo…». Se puede cancelar en todas. Un daño que solo se descubre al
+comprobar la huella hace fallar el trabajo con el mismo mensaje. Whisper informa del
+avance cada 30 segundos de audio: hasta entonces `progress` es `null`, y la etiqueta
+añade los minutos transcurridos. No hay plazo máximo.
+
+Al fallar o cancelarse, el proceso ya terminó y el modelo quedó libre cuando el trabajo
+deja de estar `running`. El proyecto no cambia y se puede volver a generar con Base en
+ese momento. Cerrar la aplicación también termina el proceso.
+
+Los costos medidos están en [TRANSCRIPTION-QUALITY.md](TRANSCRIPTION-QUALITY.md).
+
 ## Usar un modelo desde Rust
 
 ```rust
-let lease = studio.models.acquire(ModelId::Turbo).await?;
+let lease = studio.models.acquire(ModelId::Turbo, &cancel).await?;
 let model = lease.path(models::TURBO_MODEL);
 // Ejecutar el proceso y esperar a que termine, también si se cancela.
 drop(lease);
 ```
 
-`acquire` espera a la comprobación del primer uso. Mientras exista el `Lease`, el modelo
+`acquire` espera a la comprobación del primer uso, que `cancel` interrumpe. Mientras exista el `Lease`, el modelo
 no se puede retirar, tampoco desde otro proceso.
 `ModelId::Base` siempre se obtiene. Las rutas de cada modelo son las constantes del
 inicio de `models.rs`.
+
+`Runtime::transcribe`, en `media.rs`, elige el motor según `lease.id()`, prepara el audio
+común (WAV mono de 16 kHz) y devuelve los subtítulos. Otro motor se añade en ese `match`
+y se admite en `requested_model`, en `server.rs`.
 
 ## Cambiar de versión
 

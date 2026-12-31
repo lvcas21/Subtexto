@@ -19,7 +19,7 @@ use uuid::Uuid;
 mod archive;
 mod download;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Paths to use with [`Lease::path`].
 pub const BASE_MODEL: &str = "ggml-base-q5_1.bin";
@@ -474,6 +474,8 @@ impl State {
     }
 }
 
+/// #37 adds its engine.
+pub const NOT_USABLE: &str = "Parakeet todavía no se puede usar para transcribir.";
 const IN_USE: &str = "Este modelo se está usando. Espera a que termine la transcripción.";
 const UPDATING: &str = "Se está instalando una actualización de Subtexto.";
 const OTHER_PROCESS: &str = "Otra ventana de Subtexto está usando o instalando este modelo.";
@@ -1008,8 +1010,13 @@ impl Models {
 
     /// Keeps an installed package in place while it is being used. Hold the lease
     /// until the process that reads its files has ended, also when cancelling it.
-    /// The first use in each run, or after a change, waits until the files are checked.
-    pub async fn acquire(self: &Arc<Self>, id: ModelId) -> Result<Lease, ModelError> {
+    /// The first use in each run, or after a change, waits until the files are checked;
+    /// `cancel` stops that check.
+    pub async fn acquire(
+        self: &Arc<Self>,
+        id: ModelId,
+        cancel: &CancellationToken,
+    ) -> Result<Lease, ModelError> {
         if id == ModelId::Base {
             return Ok(Lease {
                 root: self.base.clone(),
@@ -1017,6 +1024,7 @@ impl Models {
             });
         }
         let package = self.package(id)?;
+        let cancel = cancel.clone();
         self.blocking(move |models| {
             let usage = {
                 let mut state = models.state();
@@ -1040,7 +1048,7 @@ impl Models {
                 }
             };
             // The use already protects the files, so `state` stays free meanwhile.
-            models.verify(package)?;
+            models.verify(package, &cancel)?;
             Ok(Lease {
                 root: models.target(package),
                 usage: Some(usage),
@@ -1049,22 +1057,38 @@ impl Models {
         .await
     }
 
-    fn verify(&self, package: &Package) -> Result<(), ModelError> {
-        let refuse = |problem: &str| {
-            let name = package.name;
-            Err(ModelError::new(
-                Refusal::Missing,
-                format!("{name} {problem} o usa Whisper Base."),
-            ))
-        };
-        let Some(dates) = self.dates(package) else {
-            return refuse("no está instalado o está incompleto. Descárgalo");
-        };
+    /// Refuses at once a model that cannot be used. It does not read the files, so
+    /// `acquire` still has the last word.
+    pub async fn usable(self: &Arc<Self>, id: ModelId) -> Result<(), ModelError> {
+        if id == ModelId::Base {
+            return Ok(());
+        }
+        let package = self.package(id)?;
+        self.blocking(move |models| models.installed(package).map(drop))
+            .await
+    }
+
+    /// Dates of a package that is complete and, as far as is known, not altered.
+    fn installed(&self, package: &Package) -> Result<Vec<SystemTime>, ModelError> {
+        match self.dates(package) {
+            None => Err(unusable(
+                package,
+                "no está instalado o está incompleto. Descárgalo",
+            )),
+            Some(dates) if self.known(package.id, &dates) == Some(false) => {
+                Err(unusable(package, DAMAGED))
+            }
+            Some(dates) => Ok(dates),
+        }
+    }
+
+    fn verify(&self, package: &Package, cancel: &CancellationToken) -> Result<(), ModelError> {
+        let dates = self.installed(package)?;
         let intact = match self.known(package.id, &dates) {
             Some(intact) => intact,
             None => {
                 self.state().entry(package.id).verifying = true;
-                let result = self.intact(package, &self.shutdown);
+                let result = self.intact(package, cancel);
                 self.state().entry(package.id).verifying = false;
                 result.map_err(|error| ModelError::failed(&error))?
             }
@@ -1072,7 +1096,7 @@ impl Models {
         if intact {
             Ok(())
         } else {
-            refuse("está dañado. Descárgalo de nuevo")
+            Err(unusable(package, DAMAGED))
         }
     }
 
@@ -1101,6 +1125,15 @@ impl Models {
         })
         .await
     }
+}
+
+const DAMAGED: &str = "está dañado. Descárgalo de nuevo";
+
+fn unusable(package: &Package, problem: &str) -> ModelError {
+    ModelError::new(
+        Refusal::Missing,
+        format!("{} {problem} o usa Whisper Base.", package.name),
+    )
 }
 
 /// Access to the files of a model that stays installed until this is dropped.

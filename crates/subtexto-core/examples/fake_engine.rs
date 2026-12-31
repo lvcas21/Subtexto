@@ -1,0 +1,37 @@
+//! Stands in for FFmpeg and Whisper in the tests of `server.rs`, which copy it with
+//! their names. It is never part of the application.
+//!
+//! `<name>.do`, next to the program, can order it to `wait` or to `fail`. The
+//! arguments it received are left in `<name>.args`.
+use std::{env, fs, process, thread, time::Duration};
+
+fn main() {
+    let program = env::current_exe().unwrap();
+    let arguments: Vec<_> = env::args().skip(1).collect();
+    let order = fs::read_to_string(program.with_extension("do")).unwrap_or_default();
+    fs::write(program.with_extension("args"), arguments.join("\n")).unwrap();
+    if program.file_stem().unwrap() == "whisper-cli" {
+        eprintln!("whisper_print_progress_callback: progress =  40%");
+    }
+    match order.as_str() {
+        // Bounded, so that a failed test leaves no process behind.
+        "wait" => thread::sleep(Duration::from_secs(60)),
+        "fail" => {
+            eprintln!("sin memoria");
+            process::exit(1);
+        }
+        _ => {}
+    }
+    match arguments.iter().position(|value| value == "-of") {
+        Some(at) => fs::write(
+            format!("{}.json", arguments[at + 1]),
+            r#"{"transcription":[{"offsets":{"from":0,"to":1200},"text":" Hola mundo","tokens":[
+                {"text":"[_BEG_]","offsets":{"from":0,"to":0}},
+                {"text":" Hola","offsets":{"from":0,"to":500}},
+                {"text":" mun","offsets":{"from":500,"to":900}},
+                {"text":"do","offsets":{"from":900,"to":1200}}]}]}"#,
+        )
+        .unwrap(),
+        None => fs::write(arguments.last().unwrap(), "audio").unwrap(),
+    }
+}
