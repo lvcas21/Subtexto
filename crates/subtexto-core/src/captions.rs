@@ -285,13 +285,16 @@ fn read_phrases(json: &[u8]) -> Result<Vec<Phrase>> {
         bail!("Whisper devolvió una transcripción no válida.")
     };
     // A phrase ends where the model places a mark, which can also be inside a letter.
+    // Joined before anything is trimmed or discarded, no part of it can be lost.
     let (mut texts, mut tokens) = (Letters::default(), Letters::default());
     let mut since = None;
-    let mut phrases = Vec::new();
+    let mut phrases: Vec<Phrase> = Vec::new();
     for segment in segments {
         let Some(text) = &segment.text else {
             continue;
         };
+        // The previous phrase ended inside a letter: both are the same one.
+        let continues = !texts.pending.is_empty() || !tokens.pending.is_empty();
         let text = texts.read(text)?;
         let mut spoken = Vec::new();
         for token in segment.tokens.iter().flatten() {
@@ -317,11 +320,22 @@ fn read_phrases(json: &[u8]) -> Result<Vec<Phrase>> {
                 since = offsets.map(|(from, _)| from);
             }
         }
-        phrases.push(Phrase {
-            text,
-            offsets: Offsets::read(&segment.offsets),
-            tokens: spoken,
-        });
+        let offsets = Offsets::read(&segment.offsets);
+        match phrases.last_mut().filter(|_| continues) {
+            Some(phrase) => {
+                phrase.text.push_str(&text);
+                phrase.tokens.extend(spoken);
+                phrase.offsets = match (phrase.offsets, offsets) {
+                    (Some((from, _)), Some((_, to))) => Some((from, to)),
+                    (before, after) => before.or(after),
+                };
+            }
+            None => phrases.push(Phrase {
+                text,
+                offsets,
+                tokens: spoken,
+            }),
+        }
     }
     if !texts.pending.is_empty()
         || !tokens.pending.is_empty()
@@ -391,6 +405,30 @@ fn whisper_words(tokens: &[Spoken], start: f64, end: f64) -> Vec<Word> {
     words
 }
 
+/// Whether any letter or number is outside brackets like those of «[Música]». One that
+/// is never closed does not hide what follows.
+fn speaks(text: &str) -> bool {
+    // The mark that closes each open bracket and whether it holds letters.
+    let mut open: Vec<(char, bool)> = Vec::new();
+    for letter in text.chars() {
+        match letter {
+            '[' => open.push((']', false)),
+            '(' => open.push((')', false)),
+            ']' | ')' => {
+                if let Some(at) = open.iter().rposition(|(close, _)| *close == letter) {
+                    open.truncate(at);
+                }
+            }
+            _ if letter.is_alphanumeric() => match open.last_mut() {
+                Some((_, letters)) => *letters = true,
+                None => return true,
+            },
+            _ => {}
+        }
+    }
+    open.iter().any(|(_, letters)| *letters)
+}
+
 /// Reads the JSON file of Whisper.
 pub fn read_whisper(json: &[u8], duration: f64) -> Result<Vec<Caption>> {
     let mut entries = Vec::new();
@@ -398,7 +436,8 @@ pub fn read_whisper(json: &[u8], duration: f64) -> Result<Vec<Caption>> {
         let text = phrase.text.trim();
         if text.is_empty()
             || ((text.starts_with('[') || text.starts_with('('))
-                && (text.ends_with(']') || text.ends_with(')')))
+                && (text.ends_with(']') || text.ends_with(')'))
+                && !speaks(text))
         {
             continue;
         }
@@ -680,22 +719,32 @@ mod tests {
         assert!(read_whisper(b"{}", 1.).is_err());
     }
 
+    /// A phrase with the times of its tokens, in milliseconds.
+    fn timed(from: usize, to: usize, text: &[u8], tokens: &[(&[u8], usize, usize)]) -> Vec<u8> {
+        let offsets = |from, to| format!(r#""offsets":{{"from":{from},"to":{to}}},"text":""#);
+        let tokens: Vec<_> = tokens
+            .iter()
+            .map(|(text, from, to)| [b"{", offsets(from, to).as_bytes(), text, b"\"}"].concat())
+            .collect();
+        [
+            b"{",
+            offsets(&from, &to).as_bytes(),
+            text,
+            b"\",\"tokens\":[",
+            &tokens.join(&b","[..]),
+            b"]}",
+        ]
+        .concat()
+    }
+
     /// A phrase of one second whose tokens last 100 ms each.
     fn phrase(start: usize, text: &[u8], tokens: &[&[u8]]) -> Vec<u8> {
-        let head = format!(
-            r#"{{"offsets":{{"from":{start},"to":{}}},"text":""#,
-            start + 1000
-        );
-        let mut json = [head.as_bytes(), text, br#"","tokens":["#].concat();
-        for (index, token) in tokens.iter().enumerate() {
-            json.extend(if index > 0 { &b","[..] } else { b"" });
-            json.extend(br#"{"text":""#);
-            json.extend(*token);
-            let (from, to) = (start + index * 100, start + index * 100 + 100);
-            json.extend(format!(r#"","offsets":{{"from":{from},"to":{to}}}}}"#).as_bytes());
-        }
-        json.extend(b"]}");
-        json
+        let times = |index| start + index * 100;
+        let tokens = tokens.iter().enumerate();
+        let tokens: Vec<_> = tokens
+            .map(|(index, text)| (*text, times(index), times(index + 1)))
+            .collect();
+        timed(start, start + 1000, text, &tokens)
     }
 
     fn transcript(phrases: &[Vec<u8>]) -> Vec<u8> {
@@ -707,31 +756,201 @@ mod tests {
         read_whisper(&json, 1.).unwrap().remove(0)
     }
 
+    fn read_words(caption: &Caption) -> Vec<(&str, f64, f64)> {
+        let words = caption.words.iter();
+        words.map(|w| (w.text.as_str(), w.start, w.end)).collect()
+    }
+
     #[test]
-    fn letters_split_between_phrases_are_completed_in_the_second_one() {
+    fn phrases_that_share_a_letter_are_one() {
+        // Four phrases for one letter, and the next one apart.
         let json = transcript(&[
             phrase(0, b" un avi\xc3", &[b" un", b" avi", b"\xc3"]),
             phrase(1000, b"\xb3n \xf0", &[b"\xb3", b"n", b" \xf0"]),
             phrase(2000, b"\x9f", &[b"\x9f"]),
-            phrase(3000, b"\x98\x80 fin", &[b"\x98", b"\x80", b" fin"]),
+            phrase(3000, b"\x98\x80 va", &[b"\x98", b"\x80", b" va"]),
+            phrase(4000, b" fin", &[b" fin"]),
         ]);
-        let captions = read_whisper(&json, 4.).unwrap();
-        let read: Vec<_> = captions
-            .iter()
-            .map(|caption| {
-                let words = caption.words.iter();
-                let words: Vec<_> = words.map(|w| (w.text.as_str(), w.start, w.end)).collect();
-                (caption.text.as_str(), words)
-            })
-            .collect();
+        let captions = read_whisper(&json, 5.).unwrap();
+        assert_eq!(captions.len(), 2);
+        assert_eq!((captions[0].start, captions[0].end), (0., 4.));
+        assert_eq!(captions[0].text, "un avión 😀 va");
         assert_eq!(
-            read,
+            read_words(&captions[0]),
             [
-                ("un avi", vec![("un", 0., 0.1), ("avi", 0.1, 0.2)]),
-                ("ón", vec![("ón", 1., 1.2)]),
-                ("😀 fin", vec![("😀", 3., 3.2), ("fin", 3.2, 3.3)]),
+                ("un", 0., 0.1),
+                ("avión", 0.1, 1.2),
+                ("😀", 1.2, 3.2),
+                ("va", 3.2, 3.3)
             ]
         );
+        assert_eq!(captions[1].text, "fin");
+
+        // Phrases that would be discarded or trimmed on their own.
+        let json = transcript(&[
+            timed(
+                0,
+                3000,
+                b"lo envi\xc3",
+                &[
+                    (b" lo", 0, 600),
+                    (b" envi", 600, 2960),
+                    (b"\xc3", 2960, 3000),
+                ],
+            ),
+            timed(3000, 3020, b"\xb3", &[(b"\xb3", 3000, 3020)]),
+        ]);
+        let captions = read_whisper(&json, 3.005).unwrap();
+        assert_eq!(captions[0].text, "lo envió");
+        assert_eq!(
+            read_words(&captions[0]),
+            [("lo", 0., 0.6), ("envió", 0.6, 3.005)]
+        );
+        let json = transcript(&[
+            timed(1000, 1000, b" \xc3", &[(b" \xc3", 1000, 1000)]),
+            timed(1000, 2000, b"\xb3pera", &[(b"\xb3pera", 1000, 2000)]),
+        ]);
+        let captions = read_whisper(&json, 3.).unwrap();
+        assert_eq!(read_words(&captions[0]), [("ópera", 1., 2.)]);
+        let json = transcript(&[
+            timed(
+                0,
+                1000,
+                b" a \xf0",
+                &[(b" a", 0, 1000), (b" \xf0", 1000, 1000)],
+            ),
+            timed(
+                1000,
+                2000,
+                b"\x9f\x98\x80",
+                &[(b"\x9f\x98\x80", 1000, 2000)],
+            ),
+        ]);
+        let captions = read_whisper(&json, 3.).unwrap();
+        assert_eq!(read_words(&captions[0]), [("a", 0., 1.), ("😀", 1., 2.)]);
+    }
+
+    #[test]
+    fn only_phrases_without_speech_outside_brackets_are_discarded() {
+        let read = |text: &str| {
+            let json = transcript(&[phrase(0, text.as_bytes(), &[])]);
+            let captions = read_whisper(&json, 1.).unwrap();
+            captions.into_iter().next().map(|caption| caption.text)
+        };
+        for text in [
+            "[Música]",
+            "(risas)",
+            "[Música] [Aplausos]",
+            "[Música] (risas)",
+            "[Música (suave)]",
+            "[Música] ♪ ... [Aplausos]",
+            "[]",
+        ] {
+            assert_eq!(read(text), None, "{text}");
+        }
+        for text in [
+            "[Música] cantó [Aplausos]",
+            "(ayer) vino (hoy)",
+            "[Música] 3 (risas)",
+            "[Música cantó (risas)",
+            "[Música] (cantó [Aplausos]",
+            "(uno [dos) tres]",
+            "[Música] cantó",
+        ] {
+            assert_eq!(read(text).as_deref(), Some(text));
+        }
+        let json = transcript(&[
+            phrase(
+                0,
+                b"[M\xc3\xbasica] cant\xc3",
+                &[b"[M\xc3\xbasica]", b" cant\xc3"],
+            ),
+            phrase(1000, b"\xb3 [Aplausos]", &[b"\xb3", b" [Aplausos]"]),
+        ]);
+        let captions = read_whisper(&json, 2.).unwrap();
+        assert_eq!(captions[0].text, "[Música] cantó [Aplausos]");
+        assert_eq!(captions[0].words[1].text, "cantó");
+    }
+
+    #[test]
+    fn a_text_divided_at_any_byte_is_read_whole() {
+        let text = " ñu 漢字 ópera 😀 fin";
+        let bytes = text.as_bytes();
+        for at in 1..bytes.len() {
+            for (first, second) in [
+                (1000, 1000),
+                (0, 1000),
+                (5, 1000),
+                (1000, 0),
+                (1000, 5),
+                (5, 0),
+                (5, 5),
+                (0, 5),
+                (0, 0),
+            ] {
+                // The tokens are whole phrases, words or single bytes.
+                for size in [bytes.len(), 0, 1] {
+                    let half = |from: usize, to: usize, start: usize, length: usize| {
+                        let mut parts = Vec::new();
+                        let mut begin = from;
+                        for end in from + 1..=to {
+                            let word = size == 0 && bytes.get(end) == Some(&b' ');
+                            if end == to || word || end - begin == size {
+                                parts.push(&bytes[begin..end]);
+                                begin = end;
+                            }
+                        }
+                        let count = parts.len();
+                        let time = |index| start + length * index / count;
+                        let parts = parts.into_iter().enumerate();
+                        parts
+                            .map(|(i, part)| (part, time(i), time(i + 1)))
+                            .collect::<Vec<_>>()
+                    };
+                    let (before, after) =
+                        (half(0, at, 0, first), half(at, bytes.len(), first, second));
+                    let total = first + second;
+                    let divided = transcript(&[
+                        timed(0, first, &bytes[..at], &before),
+                        timed(first, total, &bytes[at..], &after),
+                    ]);
+                    let captions = read_whisper(&divided, 3.).unwrap();
+                    let case = format!("{at} {first} {second} {size}");
+                    for caption in &captions {
+                        let mut last = caption.start;
+                        for word in &caption.words {
+                            assert!(last <= word.start && word.start < word.end, "{case}");
+                            last = word.end;
+                        }
+                        assert!(last <= caption.end, "{case}");
+                    }
+                    if text.is_char_boundary(at) {
+                        // As always: two phrases, and those under 10 ms are discarded.
+                        let kept = [(first, &text[..at]), (second, &text[at..])];
+                        let kept = kept
+                            .iter()
+                            .filter(|(time, part)| *time >= 10 && !part.trim().is_empty());
+                        let kept: Vec<_> = kept.map(|(_, part)| part.trim()).collect();
+                        let read: Vec<_> = captions.iter().map(|c| c.text.as_str()).collect();
+                        assert_eq!(read, kept, "{case}");
+                        continue;
+                    }
+                    let whole = [before, after].concat();
+                    let whole = transcript(&[timed(0, total, bytes, &whole)]);
+                    assert_eq!(captions, read_whisper(&whole, 3.).unwrap(), "{case}");
+                    if total < 10 {
+                        assert!(captions.is_empty(), "{case}");
+                        continue;
+                    }
+                    assert_eq!(captions.len(), 1, "{case}");
+                    assert_eq!(captions[0].text, text.trim(), "{case}");
+                    assert_eq!(captions[0].end, total as f64 / 1000., "{case}");
+                    if (first, second) == (1000, 1000) && size != bytes.len() {
+                        assert_eq!(captions[0].words.len(), 5, "{case}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
