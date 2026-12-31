@@ -76,11 +76,19 @@ Límites de estos datos:
   medio minuto y el valor por minuto queda inflado. No se midieron videos largos.
 - La cobertura indica cuántas palabras tienen tiempos, no si son exactos.
 
-### Letras repartidas entre tokens
+### Codificación del archivo de Whisper
 
-Turbo puede separar los bytes de una letra con acento en dos tokens, y entonces el JSON
-de Whisper no es UTF-8 válido. Ocurrió en las dos muestras. Subtexto une esos bytes al
-formar cada palabra, sin perder el texto ni sus tiempos.
+`whisper-cli` 1.8.3 copia en su JSON la ruta de `-m` con la codificación de Windows. Si
+la carpeta del modelo tiene un acento, por ejemplo en el nombre del usuario, el archivo
+deja de ser UTF-8 válido y la transcripción se pierde al final, con cualquier modelo. Por
+eso Subtexto ejecuta Whisper desde esa carpeta y solo le pasa el nombre del archivo.
+
+El vocabulario de Turbo tiene 1476 tokens que contienen solo parte de una letra. Una letra
+se puede repartir entonces entre dos tokens, o entre dos frases si el modelo pone una
+marca de tiempo en medio. El corte por longitud no la parte, porque con `-sow` solo se
+hace antes de un espacio. Subtexto completa esas letras y conserva sus tiempos; si una
+frase termina en mitad de una letra, la une con la siguiente. No se observó en las
+muestras de esta página. Cualquier otro byte no válido se trata como un archivo dañado.
 
 ## Parakeet desde Subtexto
 
@@ -105,35 +113,47 @@ memoria reservada llegó a 931 MB en estas muestras.
 
 | Muestra | WER | CER | Sust. / omis. / inserc. | Palabras de la referencia | Tiempo | Pico de RAM |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Lectura seguida de MLS, 9 min 56 s | 3,3 % | 1,0 % | 36 / 3 / 0 | 1187 | 75,9 s | 1,37 GB |
-| Voz sintética, 1 min 50 s | 1,0 % | 0,8 % | 1 / 2 / 0 | 305 | 14,5 s | 1,38 GB |
-| Las dos muestras cortas, repetidas sin pausas, 4 min 8 s | 11,3 % | 4,4 % | 37 / 6 / 10 | 470 | 31,0 s | 1,37 GB |
+| MLS, lector A, 9 min 56 s | 3,3 % | 1,0 % | 36 / 3 / 0 | 1187 | 76,6 s | 1,37 GB |
+| MLS, lector B, 4 min 1 s | 8,4 % | 3,8 % | 39 / 13 / 4 | 663 | 37,9 s | 1,38 GB |
+| MLS, lector C, 4 min 26 s | 4,5 % | 1,5 % | 21 / 3 / 1 | 555 | 35,8 s | 1,37 GB |
+| Voz sintética, 1 min 50 s | 1,0 % | 0,8 % | 1 / 2 / 0 | 305 | 14,7 s | 1,38 GB |
+| Las dos muestras cortas, repetidas sin pausas, 4 min 8 s | 10,0 % | 3,5 % | 37 / 0 / 10 | 470 | 31,1 s | 1,37 GB |
+| La muestra MLS corta, repetida cuatro veces, 42 s | 5,0 % | 1,0 % | 4 / 0 / 0 | 80 | 5,8 s | 1,38 GB |
 
-La primera son las filas 0 a 39 de `spanish/test` de Multilingual LibriSpeech, unidas en
-orden: un solo lector y sin fragmentos repetidos. La segunda es un texto propio leído por la
-voz Helena de Windows. La memoria reservada llegó a 1,78 GB y no depende de la duración.
-Todas las palabras recibieron tiempos, en orden y dentro del video.
+Los lectores son las filas 0 a 39, 900 a 915 y 1900 a 1915 de `spanish/test` de Multilingual
+LibriSpeech, unidas en orden y sin fragmentos repetidos. La voz sintética es un texto propio
+leído por la voz Helena de Windows. La memoria reservada llegó a 1,78 GB y no depende de la
+duración. Todas las palabras recibieron tiempos, en orden y dentro del video.
 
-La tercera es un caso extremo que alterna dos voces, y sirvió para elegir las ventanas. Con
-ventanas de hasta 60 segundos el motor omitió 102 de las 470 palabras, incluidas frases
-completas y claras. Con las actuales, de hasta 20 segundos, omitió 6.
+La muestra de 4 min 8 s es un caso extremo que alterna dos voces, y sirvió para elegir las
+ventanas. Con ventanas de hasta 60 segundos el motor omitió 102 de las 470 palabras, incluidas
+frases completas y claras. Con las actuales, de hasta 20 segundos, no omitió ninguna. Las 10
+inserciones no son repeticiones de las uniones: ya estaban antes de cambiarlas.
+
+Con el lector B el motor se saltó dos tramos de 13 y 16 segundos de voz clara. Repetir esas
+ventanas en dos mitades redujo las omisiones de 89 a 13 de 663 palabras, con una inserción y
+cuatro sustituciones más. Sigue siendo posible que falte algún fragmento.
 
 ### Texto espurio, silencio y voz breve
 
 - Veinte segundos de silencio absoluto, un tono, sonidos modulados y 12 grabaciones de ruido
-  blanco, rosa y marrón dieron un resultado vacío. No se probó con música real ni con voces
-  de fondo.
+  blanco, rosa y marrón dieron un resultado vacío, igual que un video de un minuto con ruido.
+  No se probó con música real ni con voces de fondo.
+- De 12 fragmentos de 0,92 s cortados de la muestra MLS, el motor dejó 3 vacíos. Es un límite
+  suyo: ocurre con el mismo audio fuera de Subtexto. Al repetirlos con silencio alrededor, los
+  tres dieron texto, aunque no siempre exacto («La Suprema Superior.»).
 - Un fragmento de un segundo con «mansedumbre» dio «Hombre.», y otro de medio segundo con
   «Tú has» dio «Twas». Con una o dos palabras aisladas el motor puede equivocarse de palabra
-  y de idioma. Rodearlas de silencio no mejoró el conjunto.
+  y de idioma.
 
 Límites de estos datos:
 
 - Son pocas muestras de habla leída, con 30 y 20 palabras en las cortas. No demuestran una
   exactitud general ni cubren conversaciones, acentos o ruido.
 - Hay una ejecución por muestra y el equipo estaba en uso.
-- El motor mide en pasos de 80 ms. En la zona común de dos ventanas, la misma palabra llegó a
-  variar 0,25 s. No hay una referencia por palabra con la que medir el error de los tiempos.
+- El motor mide en pasos de 80 ms y adelanta las últimas palabras de cada ventana. En la zona
+  común, la misma palabra llegó a variar 0,54 s; de esas palabras se usan los tiempos de la
+  ventana siguiente. No hay una referencia por palabra con la que medir el error de los tiempos.
 - Las cifras expresadas con palabras («veinte») pueden aparecer con números («20») y cuentan
   como error.
 

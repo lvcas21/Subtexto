@@ -192,12 +192,24 @@ equivocarse de idioma.
 **Ventanas.** El motor necesita más memoria cuanto más largo es el audio (1,06 GB con 30 s
 y 2,13 GB con 120 s) y, con audio largo, puede omitir frases enteras. El audio se divide en
 ventanas de entre 12 y 18 segundos, que terminan en el momento más silencioso de ese margen.
-Cada una incluye un segundo más por cada lado. Una palabra se toma de la ventana donde cae
-su punto medio; si ambas la sitúan al otro lado del corte o en el suyo, se conserva una vez.
-Cada proceso recibe tres ventanas, porque cargar el modelo cuesta unos dos segundos.
+Cada una incluye un segundo más por cada lado. Cada proceso recibe tres ventanas, porque
+cargar el modelo cuesta unos dos segundos.
+
+**Uniones.** Dos ventanas vecinas oyen los mismos dos segundos. Las palabras se emparejan por
+texto y orden, aunque sus tiempos difieran hasta 0,6 s, y las comunes se conservan una vez.
+También se conservan las que solo reconoció una ventana. Si escribieron algo distinto en el
+mismo instante, decide el corte. En los bordes el motor inventa palabras con el trozo que
+oye: se descartan cuando la otra ventana, que oyó el tramo completo, escribió algo distinto.
+
+**Segundo intento.** A veces el motor se salta casi una ventana entera. Si quedan al menos
+3 segundos con voz y sin palabras, la ventana se repite dividida en dos mitades. Un audio
+corto que queda sin texto se repite con un segundo de silencio a cada lado. Se conserva el
+resultado con más palabras. Un ruido constante no se repite, porque el motor inventaría
+palabras.
 
 **Palabras.** Un espacio inicia una palabra, y la puntuación se une a la anterior sin
-alargar su tiempo. Se descartan las marcas del modelo, como `<unk>`. Las palabras sin
+alargar su tiempo. Se descartan las marcas del modelo, como `<unk>`. Los
+bytes de una letra repartidos entre tokens se unen; cualquier otro byte dañado es un error. Las palabras sin
 duración reciben al menos 40 ms, y ninguna sale del video ni se cruza con otra. Una frase
 termina con el punto, tras una pausa de 0,8 s o al llegar a 43 caracteres, el límite que se
 usa con Whisper.

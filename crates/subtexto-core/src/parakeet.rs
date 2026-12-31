@@ -4,7 +4,7 @@
 //! and needs more memory the longer the audio is. With long audio it can also skip whole
 //! sentences. So it receives short windows, a few in each process. See `docs/MODELS.md`.
 use crate::{
-    captions::{normalize_captions, Bytes, Caption, Word},
+    captions::{loose_bytes, normalize_captions, Bytes, Caption, Letters, Word},
     media::{Control, Runtime},
     models::{self, Lease},
 };
@@ -30,6 +30,13 @@ const LONGEST: u64 = 18 * RATE;
 const CONTEXT: u64 = RATE;
 /// Windows of a process: loading the model takes as long as recognizing two of them.
 const BATCH: usize = 3;
+/// Shortest part of a window that is recognized again.
+const HALF: u64 = 4 * RATE;
+/// Two windows can place the same word this far apart, in seconds. The engine brings
+/// forward the last words of a window: up to 0.54 seconds, as measured.
+const DRIFT: f64 = 0.6;
+/// Part of a word that can remain at the beginning of a window.
+const PIECE: f64 = 0.3;
 
 /// As in the captions of Whisper (`-ml 43`).
 const CAPTION_LETTERS: usize = 43;
@@ -53,50 +60,59 @@ impl Runtime {
         directory: &Path,
         control: &Control,
     ) -> Result<Vec<Caption>> {
-        let program = lease.path(models::PARAKEET_ENGINE);
-        // The engine cannot open paths with accents, but it can from their folder.
-        let model = lease.path("");
-        let files: Vec<_> = (0..BATCH)
-            .map(|index| directory.join(format!("window-{index}.wav")))
-            .collect();
         let mut speech = Speech::open(audio, duration).await?;
         let mut words = Vec::new();
         let mut from = 0;
         while from < speech.samples {
-            let mut arguments = arguments();
-            let mut windows = Vec::new();
-            for file in &files {
-                if from == speech.samples {
-                    break;
-                }
+            let (mut cuts, mut windows) = (Vec::new(), Vec::new());
+            while windows.len() < BATCH && from < speech.samples {
                 let to = speech.next_cut(from).await?;
-                let heard = from.saturating_sub(CONTEXT)..(to + CONTEXT).min(speech.samples);
-                speech.write(heard.clone(), file).await?;
-                arguments.push(relative(&model, file));
-                windows.push((from, heard));
+                cuts.push(from);
+                windows.push(from.saturating_sub(CONTEXT)..(to + CONTEXT).min(speech.samples));
                 from = to;
             }
-            let output = self
-                .execute(
-                    &program,
-                    "Parakeet",
-                    &arguments,
-                    Some(&model),
-                    Some(control),
-                )
-                .await;
-            if control.cancel.is_cancelled() {
-                bail!("El proceso se canceló.")
+            let whole: Vec<_> = windows.iter().map(|w| (w.clone(), 0)).collect();
+            let mut found = self
+                .recognize(lease, &mut speech, &whole, directory, control)
+                .await?;
+            // The engine can skip most of a window. It usually recognizes its two halves,
+            // or a very short voice if there is some silence around it.
+            let (mut again, mut missing) = (Vec::new(), Vec::new());
+            for (index, window) in windows.iter().enumerate() {
+                let samples = speech.samples_of(window.clone()).await?;
+                if !skipped(&samples, seconds(window.start), &found[index]) {
+                    continue;
+                }
+                let middle = window.start + samples.len() as u64 / 2;
+                if (samples.len() as u64) < 2 * HALF {
+                    missing.push((index, middle, 1));
+                    again.push((window.clone(), RATE));
+                } else {
+                    let near = (middle - HALF / 2 - window.start) as usize;
+                    let cut = quietest(&samples[near..near + HALF as usize]);
+                    let cut = middle - HALF / 2 + cut as u64;
+                    missing.push((index, cut, 2));
+                    again.push((window.start..cut + CONTEXT, 0));
+                    again.push((cut - CONTEXT..window.end, 0));
+                }
             }
-            let output = output.map_err(|error| failure(&error))?;
-            // One line for each file, in the same order.
-            let lines: Vec<_> = output
-                .split(|byte| *byte == b'\n')
-                .filter(|line| line.starts_with(b"{"))
-                .collect();
-            ensure!(lines.len() == windows.len(), INVALID);
-            for (line, (cut, heard)) in lines.into_iter().zip(windows) {
-                join(&mut words, read(line, heard)?, seconds(cut));
+            if !again.is_empty() {
+                let mut second = self
+                    .recognize(lease, &mut speech, &again, directory, control)
+                    .await?
+                    .into_iter();
+                for (index, cut, parts) in missing {
+                    let mut all = second.next().unwrap_or_default();
+                    if parts == 2 {
+                        join(&mut all, second.next().unwrap_or_default(), seconds(cut));
+                    }
+                    if all.len() > found[index].len() {
+                        found[index] = all;
+                    }
+                }
+            }
+            for (cut, next) in cuts.into_iter().zip(found) {
+                join(&mut words, next, seconds(cut));
             }
             if from < speech.samples {
                 control.view.write().await.progress =
@@ -104,6 +120,51 @@ impl Runtime {
             }
         }
         captions(words, duration)
+    }
+
+    /// The words of each window, in one process. Each one has its samples of silence
+    /// around it.
+    async fn recognize(
+        &self,
+        lease: &Lease,
+        speech: &mut Speech,
+        windows: &[(Range<u64>, u64)],
+        directory: &Path,
+        control: &Control,
+    ) -> Result<Vec<Vec<Word>>> {
+        // The engine cannot open paths with accents, but it can from their folder.
+        let model = lease.path("");
+        let mut arguments = arguments();
+        for (index, (window, silence)) in windows.iter().enumerate() {
+            let file = directory.join(format!("window-{index}.wav"));
+            speech.write(window.clone(), *silence, &file).await?;
+            arguments.push(relative(&model, &file));
+        }
+        let program = lease.path(models::PARAKEET_ENGINE);
+        let output = self
+            .execute(
+                &program,
+                "Parakeet",
+                &arguments,
+                Some(&model),
+                Some(control),
+            )
+            .await;
+        if control.cancel.is_cancelled() {
+            bail!("El proceso se canceló.")
+        }
+        let output = output.map_err(|error| failure(&error))?;
+        // One line for each file, in the same order.
+        let lines: Vec<_> = output
+            .split(|byte| *byte == b'\n')
+            .filter(|line| line.starts_with(b"{"))
+            .collect();
+        ensure!(lines.len() == windows.len(), INVALID);
+        lines
+            .into_iter()
+            .zip(windows)
+            .map(|(line, (window, silence))| read(line, window.clone(), *silence))
+            .collect()
     }
 }
 
@@ -202,16 +263,19 @@ impl Speech {
             return Ok(self.samples);
         }
         let range = from + SHORTEST..from + LONGEST;
-        let bytes = self.bytes(range.clone()).await?;
-        let samples: Vec<_> = bytes
-            .chunks_exact(2)
-            .map(|sample| i16::from_le_bytes([sample[0], sample[1]]))
-            .collect();
+        let samples = self.samples_of(range.clone()).await?;
         Ok(range.start + quietest(&samples) as u64)
     }
 
-    async fn write(&mut self, samples: Range<u64>, path: &Path) -> Result<()> {
+    async fn samples_of(&mut self, samples: Range<u64>) -> Result<Vec<i16>> {
         let bytes = self.bytes(samples).await?;
+        let pairs = bytes.chunks_exact(2);
+        Ok(pairs.map(|s| i16::from_le_bytes([s[0], s[1]])).collect())
+    }
+
+    async fn write(&mut self, samples: Range<u64>, silence: u64, path: &Path) -> Result<()> {
+        let silence = vec![0; silence as usize * 2];
+        let bytes = [&silence, &self.bytes(samples).await?[..], &silence].concat();
         let size = bytes.len() as u32;
         let rate = RATE as u32;
         let mut wav = Vec::with_capacity(44 + bytes.len());
@@ -248,6 +312,40 @@ fn quietest(samples: &[i16]) -> usize {
     (first + STEPS / 2) * STEP
 }
 
+/// Whether a part of the window without words sounds almost as loud as the rest: at
+/// least 3 seconds, or any length if there are no words. `start` is in seconds.
+fn skipped(samples: &[i16], start: f64, words: &[Word]) -> bool {
+    const STEP: usize = 320;
+    let peaks: Vec<u16> = samples
+        .chunks(STEP)
+        .map(|step| step.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0))
+        .collect();
+    // A voice has pauses. In a steady noise the engine would invent words. A very short
+    // voice can have no pauses, and there it did not.
+    let mut sorted = peaks.clone();
+    sorted.sort_unstable();
+    let (quiet, top) = match sorted.last() {
+        Some(top) => (sorted[sorted.len() / 10], *top),
+        None => return false,
+    };
+    if samples.len() as u64 >= 2 * HALF && quiet > top / 5 {
+        return false;
+    }
+    // Below 32 there is only the rounding of a digital silence.
+    let loud = (top / 10).max(32);
+    let step = |time: f64| (((time - start) * 50.) as usize).min(peaks.len());
+    let starts = words.iter().map(|word| step(word.start));
+    let ends = words.iter().map(|word| step(word.end));
+    [0].into_iter()
+        .chain(ends)
+        .zip(starts.chain([peaks.len()]))
+        .filter(|(from, to)| *to > *from && (words.is_empty() || to - from >= 3 * 50))
+        .any(|(from, to)| {
+            let count = peaks[from..to].iter().filter(|peak| **peak > loud).count();
+            count * 4 >= to - from
+        })
+}
+
 #[derive(Deserialize)]
 struct Recognition {
     tokens: Vec<Bytes>,
@@ -255,8 +353,12 @@ struct Recognition {
     durations: Vec<f64>,
 }
 
-/// Words that the engine recognized in the window `heard`, in seconds of the video.
-fn read(line: &[u8], heard: Range<u64>) -> Result<Vec<Word>> {
+/// Words that the engine recognized in the window `heard`, in seconds of the video. The
+/// engine received it after `silence` samples.
+fn read(line: &[u8], heard: Range<u64>, silence: u64) -> Result<Vec<Word>> {
+    // `Bytes` accepts more than JSON does, so everything else is checked without them.
+    let valid: String = line.utf8_chunks().map(|chunk| chunk.valid()).collect();
+    serde_json::from_str::<serde_json::Value>(&valid).context(INVALID)?;
     let result: Recognition = serde_json::from_slice(line).context(INVALID)?;
     let count = result.tokens.len();
     ensure!(
@@ -267,14 +369,32 @@ fn read(line: &[u8], heard: Range<u64>) -> Result<Vec<Word>> {
     let times = result.timestamps.iter().zip(&result.durations);
     let mut words: Vec<Spoken> = Vec::new();
     let mut spaced = true;
-    for (Bytes(token), (from, length)) in result.tokens.iter().zip(times) {
-        // Marks of the model, as `<|es|>` or `<unk>`. A lone byte is `<0xC3>`.
-        let byte = lone_byte(token);
-        if byte.is_none() && token.len() > 2 && token.starts_with(b"<") && token.ends_with(b">") {
-            continue;
+    let mut letters = Letters::default();
+    let mut loose = loose_bytes(line);
+    // When the letter that is not complete yet started.
+    let mut since = None;
+    for (token, (from, length)) in result.tokens.into_iter().zip(times) {
+        // A lone byte is written `<0xC3>`. Other marks, as `<|es|>` or `<unk>`, are
+        // not text.
+        let token = match lone_byte(&token.0) {
+            Some(byte) => {
+                loose += loose_bytes(&[byte]);
+                Bytes(vec![byte])
+            }
+            None if token.0.len() > 2 && token.0.starts_with(b"<") && token.0.ends_with(b">") => {
+                continue
+            }
+            None => token,
+        };
+        let from = start + from - seconds(silence);
+        let to = (from + length.max(0.)).clamp(start, end);
+        let from = from.clamp(start, end);
+        let text = letters.read(&token).context(INVALID)?;
+        let began = if text.is_empty() { None } else { since.take() };
+        if !letters.pending.is_empty() {
+            since.get_or_insert(from);
         }
-        let text = byte.as_ref().map_or(token.as_slice(), std::slice::from_ref);
-        let trimmed = text.trim_ascii_start();
+        let trimmed = text.trim_start();
         spaced |= trimmed.len() < text.len();
         if trimmed.is_empty() {
             continue;
@@ -283,10 +403,14 @@ fn read(line: &[u8], heard: Range<u64>) -> Result<Vec<Word>> {
             words.push(Spoken::default());
             spaced = false;
         }
-        let from = (start + from).clamp(start, end);
-        let to = (from + length.max(0.)).min(end);
-        words.last_mut().unwrap().add(trimmed, from, to);
+        let word = words.last_mut().unwrap();
+        word.add(trimmed, began.unwrap_or(from), to);
     }
+    // Only the bytes of a letter split between tokens can be apart.
+    ensure!(
+        letters.pending.is_empty() && letters.loose == loose,
+        INVALID
+    );
     Ok(words.into_iter().map(Spoken::word).collect())
 }
 
@@ -295,27 +419,24 @@ fn lone_byte(token: &[u8]) -> Option<u8> {
     u8::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()
 }
 
-/// A word while its tokens are being joined. Its letters can be split between them.
+/// A word while its tokens are being joined.
 #[derive(Default)]
 struct Spoken {
-    text: Vec<u8>,
+    text: String,
     /// Of the letters. Punctuation has times too, but nobody pronounces it.
     voice: Option<(f64, f64)>,
     any: Option<(f64, f64)>,
 }
 
 impl Spoken {
-    fn add(&mut self, token: &[u8], from: f64, to: f64) {
-        self.text.extend_from_slice(token);
+    fn add(&mut self, text: &str, from: f64, to: f64) {
+        self.text.push_str(text);
         let extend = |times: &mut Option<(f64, f64)>| {
             let (start, end) = times.unwrap_or((from, to));
             *times = Some((start.min(from), end.max(to)));
         };
         extend(&mut self.any);
-        if String::from_utf8_lossy(token)
-            .chars()
-            .any(|c| c.is_alphanumeric() || c == char::REPLACEMENT_CHARACTER)
-        {
+        if text.contains(char::is_alphanumeric) {
             extend(&mut self.voice);
         }
     }
@@ -325,47 +446,161 @@ impl Spoken {
         Word {
             start,
             end,
-            text: String::from_utf8_lossy(&self.text).into(),
+            text: self.text,
         }
     }
 }
 
 /// Adds the words of the next window, which begins at `cut`. Both windows heard the
-/// words around it, so each one is taken from the window that has its middle.
-fn join(words: &mut Vec<Word>, next: Vec<Word>, cut: f64) {
-    let middle = |word: &Word| (word.start + word.end) / 2.;
-    let split = words.partition_point(|word| middle(word) < cut);
-    let mut after = words.split_off(split);
-    let first = next.partition_point(|word| middle(word) < cut);
-    // Each window can place a word that crosses the cut on the side of the other.
-    if let (Some(left), Some(right)) = (after.first(), first.checked_sub(1).map(|i| &next[i])) {
-        if same_moment(left, right) && !words.last().is_some_and(|last| same_moment(last, right)) {
-            words.push(left.clone());
-            after.remove(0);
+/// zone around it. There, the words that both recognized are taken once and those of
+/// only one are kept. The cut only decides when they wrote the same moment differently.
+fn join(words: &mut Vec<Word>, mut next: Vec<Word>, cut: f64) {
+    let zone = (cut - seconds(CONTEXT), cut + seconds(CONTEXT));
+    let first = words
+        .iter()
+        .rposition(|word| word.end <= zone.0 - DRIFT)
+        .map_or(0, |last| last + 1);
+    let left = words.split_off(first);
+    let last = next.partition_point(|word| word.start < zone.1 + DRIFT);
+    let rest = next.split_off(last);
+    let right = next;
+
+    let pairs = align(&left, &right);
+    let mut drifts: Vec<_> = pairs
+        .iter()
+        .map(|&(l, r)| right[r].start - left[l].start)
+        .collect();
+    drifts.sort_by(f64::total_cmp);
+    let drift = drifts.get(drifts.len() / 2).copied().unwrap_or(0.);
+    // To compare the times of the right window with those of the left one.
+    let moved = |word: &Word| (word.start - drift, word.end - drift);
+    let alone_left: Vec<_> = (0..left.len())
+        .filter(|l| pairs.iter().all(|pair| pair.0 != *l))
+        .collect();
+    let alone_right: Vec<_> = (0..right.len())
+        .filter(|r| pairs.iter().all(|pair| pair.1 != *r))
+        .collect();
+    // At its edges a window hears only a part of a word, and can write another there.
+    // If the one that heard it whole wrote something else, that is the good one.
+    let near = |a: (f64, f64), b: (f64, f64)| a.0 < b.1 + PIECE && b.0 < a.1 + PIECE;
+    let damaged_left = |l: usize| {
+        let time = (left[l].start, left[l].end);
+        time.1 > (cut + zone.1) / 2. && alone_right.iter().any(|&r| near(time, moved(&right[r])))
+    };
+    let damaged_right = |r: usize| {
+        right[r].start < zone.0 + PIECE
+            && alone_left
+                .iter()
+                .any(|&l| near((left[l].start, left[l].end), (zone.0, right[r].end)))
+    };
+
+    let (mut l, mut r) = (0, 0);
+    for pair in pairs.iter().map(Some).chain([None]) {
+        let &(pair_l, pair_r) = pair.unwrap_or(&(left.len(), right.len()));
+        // Between two common words: those of each window, in order.
+        let mut others: Vec<_> = (l..pair_l)
+            .filter(|&l| !damaged_left(l))
+            .map(|l| (true, (left[l].start, left[l].end), &left[l]))
+            .chain(
+                (r..pair_r)
+                    .filter(|&r| !damaged_right(r))
+                    .map(|r| (false, moved(&right[r]), &right[r])),
+            )
+            .collect();
+        others.sort_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
+        let mut from = 0;
+        while from < others.len() {
+            let mut to = from + 1;
+            while to < others.len()
+                && others[from..to]
+                    .iter()
+                    .any(|other| other.0 != others[to].0 && same_moment(other.1, others[to].1))
+            {
+                to += 1;
+            }
+            let group = &others[from..to];
+            let end = group.iter().fold(0., |end: f64, other| end.max(other.1 .1));
+            let side = (group[0].1 .0 + end) / 2. < cut;
+            let one = group.iter().all(|other| other.0 == group[0].0);
+            words.extend(
+                group
+                    .iter()
+                    .filter(|other| one || other.0 == side)
+                    .map(|other| other.2.clone()),
+            );
+            from = to;
+        }
+        if pair.is_some() {
+            let word = &left[pair_l];
+            let word = if (word.start + word.end) / 2. < cut {
+                word
+            } else {
+                &right[pair_r]
+            };
+            words.push(word.clone());
+        }
+        (l, r) = (pair_l + 1, pair_r + 1);
+    }
+    words.extend(rest);
+}
+
+/// Whether two windows wrote the same sound, by the time that they share.
+fn same_moment(a: (f64, f64), b: (f64, f64)) -> bool {
+    let shared = a.1.min(b.1) - a.0.max(b.0);
+    shared > 0. && shared >= (a.1 - a.0).min(b.1 - b.0) / 2.
+}
+
+/// Words that both windows recognized, by their text and order: as many as possible and,
+/// among those, the closest ones.
+fn align(left: &[Word], right: &[Word]) -> Vec<(usize, usize)> {
+    let texts = |words: &[Word]| -> Vec<_> { words.iter().map(|w| plain(&w.text)).collect() };
+    let (left_texts, right_texts) = (texts(left), texts(right));
+    let delay = |l: usize, r: usize| right[r].start - left[l].start;
+    // Best value of the words from each position to the end.
+    let mut best = vec![vec![0_f64; right.len() + 1]; left.len() + 1];
+    let value = |best: &[Vec<f64>], l: usize, r: usize| {
+        (left_texts[l] == right_texts[r] && delay(l, r).abs() <= DRIFT)
+            // The delay only decides between alignments with the same words.
+            .then(|| 1. - delay(l, r).abs() / 100. + best[l + 1][r + 1])
+    };
+    for l in (0..left.len()).rev() {
+        for r in (0..right.len()).rev() {
+            let skip = best[l + 1][r].max(best[l][r + 1]);
+            best[l][r] = value(&best, l, r).map_or(skip, |value| value.max(skip));
         }
     }
-    // Unless the previous window also heard both.
-    let other = after.first().map(|word| plain(&word.text));
-    let repeated = |word: &Word| {
-        words.last().is_some_and(|last| same_moment(last, word))
-            && other.as_ref() != Some(&plain(&word.text))
-    };
-    let skipped = next[first..].iter().take_while(|w| repeated(w)).count();
-    words.extend(next.into_iter().skip(first + skipped));
+    let (mut l, mut r) = (0, 0);
+    let mut pairs = Vec::new();
+    while l < left.len() && r < right.len() {
+        if value(&best, l, r) == Some(best[l][r]) {
+            pairs.push((l, r));
+            (l, r) = (l + 1, r + 1);
+        } else if best[l + 1][r] >= best[l][r + 1] {
+            l += 1;
+        } else {
+            r += 1;
+        }
+    }
+    // Equal words that do not even overlap can be a repetition. They are the same if the
+    // word before or after them is common too.
+    let all = pairs.clone();
+    pairs.retain(|&(l, r)| {
+        left[l].end.min(right[r].end) > left[l].start.max(right[r].start)
+            || all.contains(&(l + 1, r + 1))
+            || l > 0 && r > 0 && all.contains(&(l - 1, r - 1))
+    });
+    pairs
 }
 
-/// Whether two windows heard the same word. They can write it differently, and their
-/// times differ by up to 0.25 seconds.
-fn same_moment(a: &Word, b: &Word) -> bool {
-    let shared = a.end.min(b.end) - a.start.max(b.start);
-    let shortest = (a.end - a.start).min(b.end - b.start);
-    shared > 0. && shared >= shortest / 2.
-        || (a.start - b.start).abs() < 0.3 && plain(&a.text) == plain(&b.text)
-}
-
+/// Without case or punctuation, unless there is nothing else.
 fn plain(text: &str) -> String {
     let letters = text.chars().filter(|c| c.is_alphanumeric());
-    letters.flat_map(char::to_lowercase).collect()
+    let letters: String = letters.flat_map(char::to_lowercase).collect();
+    if letters.is_empty() {
+        text.into()
+    } else {
+        letters
+    }
 }
 
 /// Gives every word its own time, in order and inside the video. Only the words
@@ -455,7 +690,7 @@ mod tests {
             (" -", 2., 0.08),
             ("<unk>", 2.08, 0.08),
         ]);
-        let words = read(&json, 10 * RATE..20 * RATE).unwrap();
+        let words = read(&json, 10 * RATE..20 * RATE, 0).unwrap();
         assert_eq!(texts(&words), ["¿Qué?", "19%", "-"]);
         let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} {b}");
         close(words[0].start, 10.4);
@@ -468,7 +703,7 @@ mod tests {
     #[test]
     fn letters_split_between_tokens_are_joined() {
         let named = output(&[(" avi", 0., 0.1), ("<0xC3>", 0.1, 0.), ("<0xB3>", 0.1, 0.1)]);
-        assert_eq!(texts(&read(&named, 0..RATE).unwrap()), ["avió"]);
+        assert_eq!(texts(&read(&named, 0..RATE, 0).unwrap()), ["avió"]);
         let raw = [
             br#"{"timestamps":[0,0.2],"durations":[0.2,0.2],"tokens":[" avi"#.as_slice(),
             b"\xc3",
@@ -477,9 +712,66 @@ mod tests {
             br#""]}"#,
         ]
         .concat();
-        let words = read(&raw, 0..RATE).unwrap();
+        let words = read(&raw, 0..RATE, 0).unwrap();
         assert_eq!(texts(&words), ["avión"]);
         assert_eq!((words[0].start, words[0].end), (0., 0.4));
+    }
+
+    #[test]
+    fn long_parts_with_voice_and_without_words_are_noticed() {
+        let mut samples = vec![1000_i16; 10 * RATE as usize];
+        // A steady noise.
+        assert!(!skipped(&samples, 5., &[]));
+        for second in samples.chunks_mut(RATE as usize) {
+            second[..RATE as usize / 5].fill(0);
+        }
+        let words = |list: &[(f64, f64)]| -> Vec<Word> {
+            list.iter().map(|(a, b)| word(*a, *b, "a")).collect()
+        };
+        assert!(skipped(&samples, 5., &[]));
+        assert!(skipped(&samples, 5., &words(&[(5., 7.), (11., 15.)])));
+        assert!(skipped(&samples, 5., &words(&[(14., 15.)])));
+        assert!(!skipped(&samples, 5., &words(&[(5., 7.), (9., 12.5)])));
+        // The part without words is a pause.
+        samples[2 * RATE as usize..6 * RATE as usize].fill(40);
+        assert!(!skipped(&samples, 5., &words(&[(5., 7.), (11., 15.)])));
+        assert!(!skipped(&vec![3; RATE as usize], 0., &[]));
+        assert!(skipped(&vec![300; RATE as usize / 3], 0., &[]));
+        assert!(!skipped(&[], 0., &[]));
+    }
+
+    #[test]
+    fn the_silence_added_to_a_window_does_not_move_its_words() {
+        let json = output(&[(" a", 0.4, 0.3), (" b", 1., 0.2), (" c", 11.9, 0.4)]);
+        let words = read(&json, 20 * RATE..31 * RATE, RATE / 2).unwrap();
+        let times: Vec<_> = words.iter().map(|w| (w.start, w.end)).collect();
+        for (time, expected) in times.iter().zip([(20., 20.2), (20.5, 20.7), (31., 31.)]) {
+            assert!((time.0 - expected.0).abs() < 1e-9 && (time.1 - expected.1).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn damaged_output_is_refused() {
+        let line = |text: &[u8]| {
+            let mut line = br#"{"timestamps":[0,0.2],"durations":[0.2,0.2],"tokens":["#.to_vec();
+            line.extend(text);
+            line.extend(b"]}");
+            read(&line, 0..RATE, 0)
+        };
+        assert!(line(b"\" a\",\"b\"").is_ok());
+        for damaged in [
+            b"\" a\xff\",\"b\"".as_slice(), // Never valid.
+            b"\" a\xc3\",\"b\"",            // Without its second byte.
+            b"\" a\",\"b\xc3\"",
+            b"\" a\",\"<0xC3>\"",
+            b"\" a\n\",\"b\"",
+            br#"" a\ud800","b""#,
+            b"\xc3\" a\",\"b\"", // Outside a text.
+            b"\" a\",\"<\xc3>\"",
+        ] {
+            let error = line(damaged).unwrap_err().to_string();
+            assert_eq!(error, INVALID, "{}", String::from_utf8_lossy(damaged));
+        }
     }
 
     #[test]
@@ -493,7 +785,7 @@ mod tests {
             (" seis", 70., -1.),
             (" siete", 70., 0.),
         ]);
-        let result = captions(read(&json, 0..2 * RATE).unwrap(), 2.).unwrap();
+        let result = captions(read(&json, 0..2 * RATE, 0).unwrap(), 2.).unwrap();
         let words: Vec<_> = result.iter().flat_map(|c| c.words.clone()).collect();
         assert_eq!(
             texts(&words),
@@ -538,9 +830,9 @@ mod tests {
             words
         };
         let (a, b, c) = (
-            word(8., 8.4, "uno"),
+            word(9.2, 9.5, "uno"),
             word(9.8, 10.2, "dos"),
-            word(11., 11.4, "tres"),
+            word(10.6, 10.9, "tres"),
         );
         let shifted = |by: f64| word(9.8 + by, 10.2 + by, "Dos,");
         // Each window puts it before the cut, after it, on its side or on the other.
@@ -569,6 +861,169 @@ mod tests {
         // A window that only one of them understood.
         assert_eq!(texts(&join_at(10., Vec::new(), vec![b.clone()])), ["dos"]);
         assert_eq!(texts(&join_at(10.1, vec![b], Vec::new())), ["dos"]);
+    }
+
+    /// Joins two windows and returns the text. A word is `(start, end, text)`.
+    fn joined(cut: f64, left: &[(f64, f64, &str)], right: &[(f64, f64, &str)]) -> String {
+        let words = |list: &[(f64, f64, &str)]| -> Vec<Word> {
+            list.iter().map(|(a, b, text)| word(*a, *b, text)).collect()
+        };
+        let mut all = words(left);
+        join(&mut all, words(right), cut);
+        texts(&all).join(" ")
+    }
+
+    #[test]
+    fn words_that_only_one_window_recognized_are_kept() {
+        let (before, after) = ((30.2, 30.44, "vida."), (32., 32.24, "Tú"));
+        // Both middles are on the side of the window that did not recognize them.
+        let found = [(30.96, 31.2, "Pero"), (31.2, 31.44, "Él,"), after];
+        assert_eq!(joined(31.46, &[before], &found), "vida. Pero Él, Tú");
+        let found = [before, (31.5, 31.7, "pero"), (31.7, 31.9, "él")];
+        assert_eq!(joined(31.46, &found, &[after]), "vida. pero él Tú");
+    }
+
+    #[test]
+    fn real_repetitions_are_kept() {
+        let (first, second) = ((15.84, 16., "no"), (16.08, 16.24, "no"));
+        let end = (16.3, 16.6, "quiero");
+        // Heard by both windows, by one each, or partly by one of them.
+        for (left, right) in [
+            (vec![first, second, end], vec![first, second, end]),
+            (vec![first], vec![second, end]),
+            (vec![first, second, end], vec![second, end]),
+            (vec![first, end], vec![first, second, end]),
+        ] {
+            let text = joined(16., &left, &right);
+            assert_eq!(text, "no no quiero", "{left:?} {right:?}");
+        }
+        // The times of the second window are later.
+        let late = [
+            (16.06, 16.22, "No,"),
+            (16.3, 16.46, "no"),
+            (16.52, 16.8, "quiero"),
+        ];
+        assert_eq!(joined(16., &[first, second, end], &late), "no no quiero");
+    }
+
+    #[test]
+    fn times_that_differ_between_windows_do_not_repeat_words() {
+        // Measured with the engine: "el" and "tren" do not even overlap.
+        let left = [
+            (62.12, 62.76, "pilares."),
+            (63., 63.32, "Cuando"),
+            (63.32, 63.48, "el"),
+            (63.48, 63.56, "tren"),
+            (63.72, 63.96, "arriba"),
+        ];
+        let right = [
+            (62.1, 62.66, "Pilares."),
+            (63.14, 63.54, "Cuando"),
+            (63.54, 63.7, "el"),
+            (63.7, 63.86, "tren"),
+            (64.02, 64.5, "arrancó"),
+        ];
+        assert_eq!(
+            joined(63.1, &left, &right),
+            "pilares. Cuando el tren arrancó"
+        );
+    }
+
+    #[test]
+    fn invented_ends_of_a_window_are_not_added() {
+        // Seams of a real reading, with the times that the engine gave to each window.
+        let left = [
+            (28.42, 29.22, "bogan,"),
+            (29.54, 29.86, "donde"),
+            (29.86, 30.02, "se"),
+            (30.02, 30.18, "me"),
+            (30.5, 30.5, "la"),
+            (30.5, 30.5, "la."),
+        ];
+        let right = [
+            (29.5, 29.98, "Donde"),
+            (30.14, 30.3, "se"),
+            (30.3, 30.86, "mecen"),
+        ];
+        assert_eq!(joined(29.54, &left, &right), "bogan, Donde se mecen");
+        let left = [
+            (385.1, 385.9, "mañana,"),
+            (386.06, 386.3, "y"),
+            (386.3, 386.46, "no"),
+            (386.46, 386.62, "se"),
+            (386.62, 386.78, "lo."),
+        ];
+        let right = [
+            (385.22, 386.02, "Mañana,"),
+            (386.26, 386.5, "y"),
+            (386.5, 386.74, "no"),
+            (386.74, 386.98, "ser"),
+            (387.06, 387.38, "otro"),
+        ];
+        assert_eq!(joined(386.06, &left, &right), "mañana, y no ser otro");
+        let left = [
+            (111.58, 111.74, "el"),
+            (111.74, 111.98, "alma"),
+            (111.98, 112.06, "de"),
+            (112.06, 112.14, "los"),
+        ];
+        let right = [
+            (111.72, 111.96, "el"),
+            (111.96, 112.36, "alma"),
+            (112.36, 112.6, "de"),
+            (112.6, 112.84, "los"),
+            (112.84, 113.4, "campos,"),
+        ];
+        assert_eq!(joined(111.68, &left, &right), "el alma de los campos,");
+        let left = [(60.94, 61.26, "Tal"), (61.26, 61.5, "vez.")];
+        let right = [
+            (60.86, 61.5, "Tal"),
+            (61.5, 61.74, "vez"),
+            (61.98, 62.3, "cuando"),
+        ];
+        assert_eq!(joined(60.9, &left, &right), "Tal vez cuando");
+        let left = [
+            (77.98, 78.22, "A"),
+            (78.22, 78.46, "dar"),
+            (78.46, 78.62, "voz."),
+        ];
+        let right = [
+            (77.98, 78.14, "A"),
+            (78.38, 78.7, "dar"),
+            (78.7, 79.1, "voces"),
+        ];
+        assert_eq!(joined(77.94, &left, &right), "A dar voces");
+    }
+
+    #[test]
+    fn words_damaged_at_the_edge_of_a_window_are_not_added() {
+        let whole = [
+            (8.6, 9.3, "mansedumbre,"),
+            (9.5, 9.8, "tú"),
+            (10.2, 10.5, "con"),
+        ];
+        let right = [
+            (9.12, 9.36, "Hombre."),
+            (9.5, 9.8, "Tú"),
+            (10.2, 10.5, "con"),
+        ];
+        assert_eq!(joined(10., &whole, &right), "mansedumbre, tú con");
+        let left = [(9.5, 9.8, "tú"), (10.2, 10.5, "con"), (10.84, 11., "dul.")];
+        let right = [
+            (9.5, 9.8, "Tú"),
+            (10.2, 10.5, "con"),
+            (10.8, 11.4, "dulzura"),
+        ];
+        assert_eq!(joined(10., &left, &right), "tú con dulzura");
+    }
+
+    #[test]
+    fn a_common_zone_without_words_adds_nothing() {
+        let (left, right) = ([(7., 7.4, "uno")], [(12., 12.4, "dos")]);
+        assert_eq!(joined(10., &left, &right), "uno dos");
+        assert_eq!(joined(10., &left, &[]), "uno");
+        assert_eq!(joined(0., &[], &[(0., 0.2, "dos")]), "dos");
+        assert_eq!(joined(10., &[], &[]), "");
     }
 
     #[test]
