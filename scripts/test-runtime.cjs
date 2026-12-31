@@ -24,10 +24,22 @@ async function captureFailure(browser, output, error) {
   }
 }
 
+// The application always starts in Proyectos: continue the last project, or open the example.
+async function enterEditor(page) {
+  await page.locator('#continue-project:visible,[data-action="Abrir ejemplo"]').first().click();
+  await page.locator('#workspace').waitFor({ state: 'visible' });
+}
+async function enterProjects(page) {
+  await page.locator('#projects-button').click();
+  await page.locator('#projects-view').waitFor({ state: 'visible' });
+}
+
 module.exports = {
   root,
   serverBinary: path.join(root, 'target', 'debug', 'subtexto-core' + suffix),
   browserOptions: { channel: 'chrome', headless: true },
   mediaBinary,
   captureFailure,
+  enterEditor,
+  enterProjects,
 };

@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {spawn}=require('node:child_process');const {chromium}=require('playwright');
-const {root,serverBinary,browserOptions,captureFailure}=require('./test-runtime.cjs');
+const {root,serverBinary,browserOptions,captureFailure,enterEditor,enterProjects}=require('./test-runtime.cjs');
 const output=path.join(root,'test-output','updates-'+Date.now());fs.mkdirSync(output,{recursive:true});
 let child,browser,origin;
 async function main(){
@@ -29,14 +29,15 @@ async function main(){
       }),
       cancel:async()=>fixture.stop(),
       install:async()=>{
-        fixture.installs++;const draft=JSON.parse(localStorage.getItem('subtexto-project-v1'));
-        const document=await fetch('/api/projects/'+draft.id+'/editor').then(response=>response.json());fixture.savedName=document.name;
+        fixture.installs++;fixture.locked=document.querySelector('main').inert&&document.querySelector('.topbar').inert;
+        const draft=JSON.parse(localStorage.getItem('subtexto-project-v1'));
+        if(draft)fixture.savedName=(await fetch('/api/projects/'+draft.id+'/editor').then(response=>response.json())).name;
         if(fixture.installError){fixture.view={...fixture.view,phase:'ready',error:'No se pudo iniciar el instalador'};throw Error(fixture.view.error);}
         fixture.view={...fixture.view,phase:'installing'};return new Promise(()=>{});
       },
     };
   });
-  const page=await context.newPage();await page.goto(origin);await page.waitForFunction(()=>document.getElementById('save-status').dataset.projectId==='demo');
+  const page=await context.newPage();await page.goto(origin);await page.locator('[data-action="Abrir ejemplo"]').waitFor();
   const installedVersion=page.locator('#installed-version');
   await installedVersion.waitFor({state:'visible'});
   assert.equal(await installedVersion.textContent(),'Subtexto 1.4.0-alpha.1');
@@ -51,7 +52,7 @@ async function main(){
   await page.locator('#update-close').click();await page.evaluate(()=>{updateFixture.kind='current';});await page.locator('#check-updates').click();
   await page.waitForFunction(()=>document.getElementById('update-status').textContent.includes('más reciente'));assert(await page.locator('#update-banner').isHidden());
   await page.locator('#update-close').click();await page.evaluate(()=>{updateFixture.kind='error';});await page.locator('#check-updates').click();
-  await page.waitForFunction(()=>document.getElementById('update-error').textContent.includes('Sin conexión'));assert.equal(await page.locator('#workspace').evaluate(node=>node.inert),false);
+  await page.waitForFunction(()=>document.getElementById('update-error').textContent.includes('Sin conexión'));assert.equal(await page.locator('main').evaluate(node=>node.inert),false);
   await page.locator('#update-close').click();
   assert.equal(await installedVersion.textContent(),'Subtexto 1.4.0-alpha.1');
   await page.evaluate(()=>{updateFixture.kind='available';});await page.locator('#check-updates').click();
@@ -61,28 +62,39 @@ async function main(){
   await page.getByRole('button',{name:'Descargar actualización',exact:true}).click();await page.waitForFunction(()=>updateFixture.view.phase==='downloading');
   await page.evaluate(()=>updateFixture.finish());await page.getByRole('button',{name:'Instalar y reiniciar',exact:true}).waitFor();
   console.log('PASS: comprobación automática/manual, aviso pospuesto, errores de red, notas seguras, progreso y cancelación/reintento');
-  await page.locator('#update-close').click();
+  // Without any open project the update can be installed; if it fails, Proyectos is usable again.
+  assert.equal(await page.evaluate(()=>document.getElementById('save-status').dataset.projectId),undefined);
+  await page.evaluate(()=>{updateFixture.installError=true;});
+  page.once('dialog',dialog=>dialog.accept());await page.locator('#update-action').click();
+  await page.waitForFunction(()=>document.getElementById('update-error').textContent.includes('No se pudo iniciar'));
+  assert.equal(await page.evaluate(()=>updateFixture.installs),1);assert.equal(await page.evaluate(()=>updateFixture.locked),true);
+  assert.equal(await page.locator('main').evaluate(node=>node.inert),false);
+  await page.evaluate(()=>{updateFixture.installError=false;updateFixture.installs=0;updateFixture.view.error=null;});
+  await page.locator('#update-close').click();await enterEditor(page);
+  console.log('PASS: instalar desde Proyectos sin proyecto abierto y recuperar la vista si falla');
   let taskDone=false;
   await page.route('**/api/projects/demo/transcribe',route=>route.fulfill({json:{id:'background'}}));
   await page.route('**/api/jobs/background',route=>route.fulfill({json:{state:taskDone?'cancelled':'running',projectId:'demo',label:'Reconociendo',progress:40}}));
   await page.locator('#generate').click();await page.locator('#confirm-generate').click();await page.waitForFunction(()=>!document.getElementById('cancel-task').disabled);
+  await enterProjects(page);
   await page.locator('#update-open').click();await page.waitForFunction(()=>document.getElementById('update-action').disabled);assert(await page.locator('#update-blocked').isVisible());
   assert.equal(await page.evaluate(()=>updateFixture.installs),0);taskDone=true;await page.waitForFunction(()=>document.getElementById('task-progress').hidden);
   await page.waitForFunction(()=>!document.getElementById('update-action').disabled);
-  await page.locator('#update-close').click();
+  await page.locator('#update-close').click();await enterEditor(page);
   await page.route('**/api/projects/demo/editor',route=>route.request().method()==='PUT'?route.abort():route.continue());
   await page.locator('#project-name').fill('Cambios antes de instalar');await page.locator('#project-name').dispatchEvent('change');
   await page.waitForFunction(()=>document.getElementById('save-status').textContent.includes('No se pudo guardar'));
   await page.locator('#update-open').click();await page.locator('#update-action').click();
-  await page.locator('#update-error').waitFor({state:'visible'});assert.equal(await page.evaluate(()=>updateFixture.installs),0);assert.equal(await page.locator('#workspace').evaluate(node=>node.inert),false);
+  await page.waitForFunction(()=>{const error=document.getElementById('update-error');return !error.hidden&&!error.textContent.includes('No se pudo iniciar');});assert.equal(await page.evaluate(()=>updateFixture.installs),0);assert.equal(await page.locator('main').evaluate(node=>node.inert),false);
   await page.unroute('**/api/projects/demo/editor');await page.locator('#update-close').click();
   await page.locator('#project-name').dispatchEvent('change');await page.waitForFunction(()=>!JSON.parse(localStorage.getItem('subtexto-project-v1')).dirty);
   await page.evaluate(()=>{updateFixture.installError=true;});await page.locator('#update-open').click();
   page.once('dialog',dialog=>dialog.accept());await page.locator('#update-action').click();
+  await page.waitForFunction(()=>updateFixture.installs===1&&!document.querySelector('main').inert);
   await page.waitForFunction(()=>document.getElementById('update-error').textContent.includes('No se pudo iniciar'));
-  assert.equal(await page.evaluate(()=>updateFixture.savedName),'Cambios antes de instalar');assert.equal(await page.locator('#workspace').evaluate(node=>node.inert),false);
+  assert.equal(await page.evaluate(()=>updateFixture.savedName),'Cambios antes de instalar');assert.equal(await page.locator('main').evaluate(node=>node.inert),false);
   await page.evaluate(()=>{updateFixture.installError=false;});page.once('dialog',dialog=>dialog.accept());await page.locator('#update-action').click();
-  await page.waitForFunction(()=>document.getElementById('workspace').inert);assert(await page.locator('#update-close').isDisabled());
+  await page.waitForFunction(()=>document.querySelector('main').inert);assert(await page.locator('#update-close').isDisabled());
   await page.keyboard.press('Escape');assert(await page.locator('#update-dialog').isVisible());
   assert.equal(await page.evaluate(()=>updateFixture.installs),2);assert.equal(await page.evaluate(()=>updateFixture.savedName),'Cambios antes de instalar');
   await page.screenshot({path:path.join(output,'installing.png'),fullPage:true});
