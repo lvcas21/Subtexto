@@ -181,6 +181,37 @@ pub fn normalize_captions(value: &Value, duration: f64) -> Result<Vec<Caption>> 
     Ok(captions)
 }
 
+/// Private characters that stand for the 256 possible loose bytes.
+const LOOSE_BYTE: u32 = 0x10_FE00;
+
+/// Parses the JSON of Whisper. A token can hold only some of the bytes of a letter,
+/// which makes the file invalid UTF-8: those bytes are kept until `join_bytes`.
+pub fn parse_whisper(json: &[u8]) -> Result<Value> {
+    let mut text = String::with_capacity(json.len());
+    for chunk in json.utf8_chunks() {
+        text.push_str(chunk.valid());
+        text.extend(
+            chunk
+                .invalid()
+                .iter()
+                .filter_map(|byte| char::from_u32(LOOSE_BYTE + u32::from(*byte))),
+        );
+    }
+    Ok(serde_json::from_str(&text)?)
+}
+
+/// Restores the letters whose bytes came in different tokens.
+fn join_bytes(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    for letter in text.chars() {
+        match u8::try_from(u32::from(letter).wrapping_sub(LOOSE_BYTE)) {
+            Ok(byte) => bytes.push(byte),
+            Err(_) => bytes.extend(letter.encode_utf8(&mut [0; 4]).bytes()),
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 /// Whitespace starts a word. BPE continuations and punctuation extend it.
 fn whisper_words(segment: &Value, start: f64, end: f64) -> Vec<Word> {
     let Some(tokens) = segment["tokens"].as_array() else {
@@ -224,6 +255,9 @@ fn whisper_words(segment: &Value, start: f64, end: f64) -> Vec<Word> {
             first = false;
         }
     }
+    for word in &mut words {
+        word.text = join_bytes(&word.text);
+    }
     // Whisper can emit equal offsets for a short word. Give it one centisecond
     // only if the neighboring words leave room. Otherwise keep the existing
     // fallback for invalid timing instead of shifting a reliable boundary.
@@ -254,9 +288,10 @@ pub fn read_whisper(value: &Value, duration: f64) -> Result<Vec<Caption>> {
     };
     let mut entries = Vec::new();
     for segment in segments {
-        let Some(text) = segment["text"].as_str().map(str::trim) else {
+        let Some(text) = segment["text"].as_str().map(join_bytes) else {
             continue;
         };
+        let text = text.trim();
         if text.is_empty()
             || ((text.starts_with('[') || text.starts_with('('))
                 && (text.ends_with(']') || text.ends_with(')')))
@@ -508,6 +543,41 @@ pub fn to_ass(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_split_between_tokens_keep_their_words_and_times() {
+        let json = [
+            br#"{"transcription":[{"offsets":{"from":0,"to":1000},"text":" "#.as_slice(),
+            "Avión à 😀".as_bytes(),
+            br#"","tokens":[{"text":" Avi"#,
+            b"\xc3",
+            br#"","offsets":{"from":0,"to":300}},{"text":""#,
+            b"\xb3n",
+            br#"","offsets":{"from":300,"to":500}},{"text":" "#,
+            b"\xc3",
+            br#"","offsets":{"from":500,"to":600}},{"text":""#,
+            b"\xa0",
+            br#"","offsets":{"from":600,"to":700}},{"text":" "#,
+            b"\xf0\x9f",
+            br#"","offsets":{"from":700,"to":800}},{"text":""#,
+            b"\x98\x80",
+            br#"","offsets":{"from":800,"to":1000}}]}]}"#,
+        ]
+        .concat();
+        assert!(serde_json::from_slice::<Value>(&json).is_err());
+        let captions = read_whisper(&parse_whisper(&json).unwrap(), 1.).unwrap();
+        assert_eq!(captions[0].text, "Avión à 😀");
+        let words: Vec<_> = captions[0]
+            .words
+            .iter()
+            .map(|word| (word.text.as_str(), word.start, word.end))
+            .collect();
+        assert_eq!(
+            words,
+            [("Avión", 0., 0.5), ("à", 0.5, 0.7), ("😀", 0.7, 1.)]
+        );
+        assert!(parse_whisper(b"{").is_err());
+    }
     use serde_json::json;
     fn caption() -> Caption {
         Caption {

@@ -690,7 +690,7 @@ impl Runtime {
         )
         .await?;
         captions::read_whisper(
-            &serde_json::from_slice(&fs::read(directory.join("transcript.json")).await?)?,
+            &captions::parse_whisper(&fs::read(directory.join("transcript.json")).await?)?,
             media.duration,
         )
     }

@@ -2105,8 +2105,8 @@ mod tests {
             assert_eq!(view["state"], "done", "{view}");
             assert_eq!(view["model"], model, "{body}");
             let caption = &view["result"][0];
-            assert_eq!(caption["text"], "Hola mundo");
-            assert_eq!(caption["words"][1]["text"], "mundo");
+            assert_eq!(caption["text"], "Hola avión");
+            assert_eq!(caption["words"][1]["text"], "avión");
             assert_eq!(caption["words"][1]["start"], 0.5);
             assert_eq!(caption["words"][1]["end"], 1.2);
             let mut arguments = bench.arguments();

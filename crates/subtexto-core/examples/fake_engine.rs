@@ -25,11 +25,19 @@ fn main() {
     match arguments.iter().position(|value| value == "-of") {
         Some(at) => fs::write(
             format!("{}.json", arguments[at + 1]),
-            r#"{"transcription":[{"offsets":{"from":0,"to":1200},"text":" Hola mundo","tokens":[
+            // Turbo can split the bytes of a letter between two tokens, as here.
+            [
+                r#"{"transcription":[{"offsets":{"from":0,"to":1200},"text":" Hola avión","tokens":[
                 {"text":"[_BEG_]","offsets":{"from":0,"to":0}},
                 {"text":" Hola","offsets":{"from":0,"to":500}},
-                {"text":" mun","offsets":{"from":500,"to":900}},
-                {"text":"do","offsets":{"from":900,"to":1200}}]}]}"#,
+                {"text":" avi"#
+                    .as_bytes(),
+                b"\xc3",
+                br#"","offsets":{"from":500,"to":900}},{"text":""#,
+                b"\xb3n",
+                br#"","offsets":{"from":900,"to":1200}}]}]}"#,
+            ]
+            .concat(),
         )
         .unwrap(),
         None => fs::write(arguments.last().unwrap(), "audio").unwrap(),
