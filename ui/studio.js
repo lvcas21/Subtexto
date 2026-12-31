@@ -140,7 +140,13 @@ const setApart = (kind, draft) => store('subtexto-' + kind + '-v2:' + draft.proj
 function unconfirmedDraft(data) {
   const draft = readStored(draftKey(data.projectId));
   const confirmed = (draft?.writerId ?? null) === (data.writerId ?? null) && !(draft?.sequence > data.sequence);
-  return draft?.dirty && !confirmed ? draft : null;
+  // Also when what was saved is exactly its content, for example after recovering it with Undo.
+  return draft?.dirty && !confirmed && (data.dirty || !sameContent(draft, data)) ? draft : null;
+}
+function sameContent(draft, saved) {
+  return draft.mediaId === saved.mediaId && draft.name === saved.name && draft.language === saved.language
+    && sameCaptions(draft.captions ?? [], saved.captions ?? [])
+    && JSON.stringify(normalizeStyle(draft.style)) === JSON.stringify(normalizeStyle(saved.style));
 }
 function cacheDraft(data) {
   const other = unconfirmedDraft(data);
@@ -155,6 +161,11 @@ function cacheDraft(data) {
       cacheAvailable = true;
     }
   } catch {
+    // The disk already has it: without space, a shorter copy or none is better than one still pending.
+    if (!data.dirty && !store(draftKey(data.projectId), {...data, writerId:undefined, sequence:undefined})) {
+      localStorage.removeItem(draftKey(data.projectId));
+      if (readStored(stateKey)?.projectId === data.projectId) localStorage.removeItem(stateKey);
+    }
     if (state.project?.projectId === data.projectId) cacheAvailable = false;
   }
 }
@@ -1380,10 +1391,13 @@ async function deliverTranscription({projectId, logicalId, captions, originalCap
     const {document, pending} = await recoverDocument(projectId);
     if (pending || document.mediaId !== projectId || document.deleted || document.archived
         || (document.generation ?? 0) !== originalGeneration || !sameCaptions(document.captions, originalCaptions)) throw new Error('El proyecto cambió.');
+    // Only the result that was already waiting is superseded, not one left by another window meanwhile.
+    const waiting = () => unsavedResults.get(logicalId) ?? localStorage.getItem(resultKey(logicalId));
+    const earlier = waiting();
     const saved = await json(editorUrl(projectId), {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...document, captions, selected:captions[0].id})});
     cacheSaved(saved);
     // An earlier result of this video must not be offered over the one just saved.
-    if ((unsavedResults.get(logicalId) ?? readStored(resultKey(logicalId)))?.projectId === projectId) forgetTranscription(logicalId);
+    if (earlier && waiting() === earlier && (unsavedResults.get(logicalId) ?? readStored(resultKey(logicalId)))?.projectId === projectId) forgetTranscription(logicalId);
     if (state.project?.projectId === logicalId && !holds(document)) closeProject();
     else if (state.project?.projectId === logicalId) {
       saver.register(saved);
