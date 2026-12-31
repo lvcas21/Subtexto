@@ -235,6 +235,22 @@ async function main(){
   const verticalPixels=execFileSync(ffmpeg,['-v','error','-ss','0.5','-i',verticalOutput,'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','pipe:1'],{windowsHide:true,maxBuffer:1024*1024});
   assert.equal(verticalPixels.length,360*640*3);assert(verticalPixels.filter(channel=>channel>180).length>300);
   for(const font of fontCatalog.filter(font=>font.matchPreview))await matchesPreview(page,font,{id:verticalStyled.id},{size:5,x:50,y:88},360,640);
+  // Each line keeps its text visible over the background of the next one.
+  await page.locator('#transcript-tab').click();await page.getByLabel('Texto del subtítulo 1',{exact:true}).fill('Hola mundo\nHola mundo\nHola mundo');
+  await page.locator('#style-tab').click();await page.mouse.move(5,5);
+  for(const id of ['pacifico','sigmarone','anton']){
+    const font=fontCatalog.find(font=>font.id===id);await page.locator('#caption-font').selectOption(id);
+    await page.evaluate(font=>document.fonts.load(font.weight+' 24px "'+font.family+'"'),font);
+    for(const mode of ['phrase','karaoke']){
+      await page.locator('#caption-mode').selectOption(mode);await page.evaluate(()=>document.activeElement.blur());
+      const shot=path.join(output,'lines-'+id+'-'+mode+'.png');
+      const {width,height}=await page.locator('#caption-overlay').evaluate(node=>({width:node.offsetWidth,height:node.offsetHeight}));
+      await page.locator('#caption-overlay').screenshot({path:shot});
+      const pixels=execFileSync(ffmpeg,['-v','error','-i',shot,'-vf','scale='+width+':'+height,'-f','rawvideo','-pix_fmt','gray','pipe:1'],{windowsHide:true});
+      const text=[0,0,0];pixels.forEach((value,i)=>{if(value>150)text[Math.min(2,Math.floor(Math.floor(i/width)*3/height))]++;});
+      assert(text[2]>50&&text[1]>text[2]*.9,font.family+' '+mode+' hides its own lines: '+text);
+    }
+  }
   assert.deepEqual(errors,[]);console.log('PASS: arrastre dentro de un video vertical 9:16 y fuentes nuevas iguales en vista previa y MP4');
   console.log('Resultados: '+output);
 }

@@ -1,4 +1,5 @@
-//! One catalog and the same unmodified font files for browser preview and libass.
+//! One catalog and the same bundled fonts for browser preview and libass. Fonts
+//! marked `matchPreview` only change their line metrics in the exported copy.
 use anyhow::{Context, Result};
 use include_dir::{include_dir, Dir};
 use serde::Deserialize;

@@ -72,6 +72,8 @@ i svg{display:block;width:100%;height:100%}
 .caption-word.active{color:var(--caption-highlight,#ffd54f)}
 .caption-overlay[data-preset="box"]>span{padding:.11em .34em .16em;background:#101016df;border-radius:.23em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .caption-overlay[data-preset="box"]{text-shadow:none}
+/* Paints the words over the background of every line, as the exported video does. */
+.caption-overlay>span>span{position:relative}
 .silence-button{font-size:11px!important;height:28px!important;margin-right:8px}
 .cut-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px;border-bottom:1px solid var(--line);background:#252033;color:#c8bddc;font-size:11px;flex:none}
 .cut-summary .button{font-size:11px;height:26px;color:var(--accent)}
