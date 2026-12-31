@@ -82,6 +82,61 @@ Turbo puede separar los bytes de una letra con acento en dos tokens, y entonces 
 de Whisper no es UTF-8 válido. Ocurrió en las dos muestras. Subtexto une esos bytes al
 formar cada palabra, sin perder el texto ni sus tiempos.
 
+## Parakeet desde Subtexto
+
+Medición de la [tarea #37](https://github.com/lvcas21/Subtexto/issues/37), del 31 de
+diciembre de 2026, en el mismo equipo y también mediante la API. Se usó el motor MT 2.0.4 que
+se descarga, con cuatro hilos e idioma automático. Los datos de Base y Turbo son los de la
+tabla anterior.
+
+| Muestra | Modelo | WER | CER | Sust. / omis. / inserc. | Palabras con tiempos | Tiempo | Pico de RAM |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Demo FLEURS, 17,0 s | Base | 20,0 % | 4,8 % | – | 32 de 32 | 22,2 s | 227 MB |
+| Demo FLEURS, 17,0 s | Turbo | 10,0 % | 3,7 % | – | 31 de 31 | 185,8 s | 852 MB |
+| Demo FLEURS, 17,0 s | Parakeet | 6,7 % | 1,6 % | 1 / 0 / 1 | 31 de 31 | 3,7 s | 916 MB |
+| MLS español, 10,5 s | Base | 15,0 % | 1,9 % | – | 21 de 21 | 24,4 s | 223 MB |
+| MLS español, 10,5 s | Turbo | 5,0 % | 1,0 % | – | 20 de 20 | 181,8 s | 828 MB |
+| MLS español, 10,5 s | Parakeet | 10,0 % | 1,9 % | 2 / 0 / 0 | 20 de 20 | 3,3 s | 852 MB |
+
+El tiempo no incluye la comprobación del modelo en el primer uso de cada ejecución. La
+memoria reservada llegó a 931 MB en estas muestras.
+
+### Videos largos
+
+| Muestra | WER | CER | Sust. / omis. / inserc. | Palabras de la referencia | Tiempo | Pico de RAM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Lectura seguida de MLS, 9 min 56 s | 3,3 % | 1,0 % | 36 / 3 / 0 | 1187 | 75,9 s | 1,37 GB |
+| Voz sintética, 1 min 50 s | 1,0 % | 0,8 % | 1 / 2 / 0 | 305 | 14,5 s | 1,38 GB |
+| Las dos muestras cortas, repetidas sin pausas, 4 min 8 s | 11,3 % | 4,4 % | 37 / 6 / 10 | 470 | 31,0 s | 1,37 GB |
+
+La primera son las filas 0 a 39 de `spanish/test` de Multilingual LibriSpeech, unidas en
+orden: un solo lector y sin fragmentos repetidos. La segunda es un texto propio leído por la
+voz Helena de Windows. La memoria reservada llegó a 1,78 GB y no depende de la duración.
+Todas las palabras recibieron tiempos, en orden y dentro del video.
+
+La tercera es un caso extremo que alterna dos voces, y sirvió para elegir las ventanas. Con
+ventanas de hasta 60 segundos el motor omitió 102 de las 470 palabras, incluidas frases
+completas y claras. Con las actuales, de hasta 20 segundos, omitió 6.
+
+### Texto espurio, silencio y voz breve
+
+- Veinte segundos de silencio absoluto, un tono, sonidos modulados y 12 grabaciones de ruido
+  blanco, rosa y marrón dieron un resultado vacío. No se probó con música real ni con voces
+  de fondo.
+- Un fragmento de un segundo con «mansedumbre» dio «Hombre.», y otro de medio segundo con
+  «Tú has» dio «Twas». Con una o dos palabras aisladas el motor puede equivocarse de palabra
+  y de idioma. Rodearlas de silencio no mejoró el conjunto.
+
+Límites de estos datos:
+
+- Son pocas muestras de habla leída, con 30 y 20 palabras en las cortas. No demuestran una
+  exactitud general ni cubren conversaciones, acentos o ruido.
+- Hay una ejecución por muestra y el equipo estaba en uso.
+- El motor mide en pasos de 80 ms. En la zona común de dos ventanas, la misma palabra llegó a
+  variar 0,25 s. No hay una referencia por palabra con la que medir el error de los tiempos.
+- Las cifras expresadas con palabras («veinte») pueden aparecer con números («20») y cuentan
+  como error.
+
 ## Repetir la medición
 
 En Windows, desde la raíz del repositorio y con el runtime instalado:

@@ -1,9 +1,57 @@
-//! Stands in for FFmpeg, FFprobe and Whisper in the tests of `server.rs`, which copy it with
-//! their names. It is never part of the application.
+//! Stands in for FFmpeg, FFprobe, Whisper and Parakeet in the tests of `server.rs`, which
+//! copy it with their names. It is never part of the application.
 //!
 //! `<name>.do`, next to the program, can order it to `wait` or to `fail`. The
 //! arguments it received are left in `<name>.args`.
+//!
+//! FFmpeg writes as many seconds of audio as `ffmpeg.do` says. All the samples of a
+//! second are its number plus one, and Parakeet recognizes a word in each second.
 use std::{env, fs, process, thread, time::Duration};
+
+const RATE: usize = 16_000;
+
+fn audio(order: &str) -> Vec<u8> {
+    let silence = order == "silence";
+    let seconds = order.parse().unwrap_or(2);
+    let mut wav = b"RIFF\0\0\0\0WAVE".to_vec();
+    // Real files have other parts before the samples.
+    wav.extend(b"LIST\x03\0\0\0abc\0");
+    wav.extend(b"data");
+    wav.extend((seconds as u32 * RATE as u32 * 2).to_le_bytes());
+    for second in 0..seconds {
+        let sample = if silence { 0 } else { second as i16 + 1 };
+        wav.extend(sample.to_le_bytes().repeat(RATE));
+    }
+    wav
+}
+
+fn recognize(file: &str) -> String {
+    let wav = fs::read(file).unwrap();
+    assert!(wav.starts_with(b"RIFF") && &wav[36..40] == b"data");
+    let samples: Vec<_> = wav[44..]
+        .chunks_exact(2)
+        .map(|sample| i16::from_le_bytes([sample[0], sample[1]]))
+        .collect();
+    let (mut tokens, mut times, mut lengths) = (Vec::new(), Vec::new(), Vec::new());
+    let mut at = 0;
+    for run in samples.chunk_by(|a, b| a == b) {
+        if run[0] > 0 {
+            tokens.push(r#"" ñ""#.to_owned());
+            tokens.push(format!(r#""{}""#, run[0] - 1));
+            let start = at as f64 / RATE as f64;
+            let half = run.len() as f64 / RATE as f64 / 2.;
+            times.extend([start, start + half].map(|time| format!("{time:.2}")));
+            lengths.extend([half, half].map(|time| format!("{time:.2}")));
+        }
+        at += run.len();
+    }
+    format!(
+        r#"{{"lang": "", "text": "", "timestamps": [{}], "durations": [{}], "tokens":[{}]}}"#,
+        times.join(", "),
+        lengths.join(", "),
+        tokens.join(", ")
+    )
+}
 
 fn main() {
     let program = env::current_exe().unwrap();
@@ -24,10 +72,24 @@ fn main() {
         // Bounded, so that a failed test leaves no process behind.
         "wait" => thread::sleep(Duration::from_secs(60)),
         "fail" => {
+            eprintln!("OfflineRecognizerConfig(feat_config=FeatureExtractorConfig(dim=80))");
             eprintln!("sin memoria");
             process::exit(1);
         }
         _ => {}
+    }
+    if program.file_stem().unwrap() == "sherpa-onnx-offline" {
+        match order.as_str() {
+            "corrupt" => println!(r#"{{"text": "Hola", "tokens":["#),
+            "uneven" => println!(r#"{{"timestamps":[],"durations":[],"tokens":["a"]}}"#),
+            "mute" => {}
+            _ => {
+                for file in arguments.iter().filter(|value| !value.starts_with("--")) {
+                    println!("{}", recognize(file));
+                }
+            }
+        }
+        return;
     }
     match arguments.iter().position(|value| value == "-of") {
         Some(at) => fs::write(
@@ -47,6 +109,6 @@ fn main() {
             .concat(),
         )
         .unwrap(),
-        None => fs::write(arguments.last().unwrap(), "audio").unwrap(),
+        None => fs::write(arguments.last().unwrap(), audio(&order)).unwrap(),
     }
 }

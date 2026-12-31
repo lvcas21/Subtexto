@@ -182,9 +182,9 @@ pub fn normalize_captions(value: &Value, duration: f64) -> Result<Vec<Caption>> 
     Ok(captions)
 }
 
-/// Text of Whisper as it was written: a token can hold only some of the bytes of a
+/// Text of an engine as it was written: a token can hold only some of the bytes of a
 /// letter, so by itself it is not always valid UTF-8.
-struct Bytes(Vec<u8>);
+pub(crate) struct Bytes(pub Vec<u8>);
 
 impl<'de> Deserialize<'de> for Bytes {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

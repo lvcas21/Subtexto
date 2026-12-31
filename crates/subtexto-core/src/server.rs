@@ -1,7 +1,7 @@
 use crate::{
     captions::{normalize_captions, normalize_style},
     media::{Control, JobView, Media, Runtime},
-    models::{self, ModelError, ModelId, Models, ModelsView, Refusal},
+    models::{ModelError, ModelId, Models, ModelsView, Refusal},
     silence::{self, Plan, Settings},
 };
 use anyhow::{Context, Result};
@@ -1023,6 +1023,14 @@ async fn queue_job(
     };
     let model = if operation == Operation::Transcribe {
         let model = requested_model(&body["model"])?;
+        // Accepting a language would promise something that its engine cannot do.
+        let language = &body["language"];
+        if model == ModelId::Parakeet && !(language.is_null() || language == "auto") {
+            return Err(error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                crate::parakeet::LANGUAGE,
+            ));
+        }
         studio.models.usable(model).await?;
         Some(model)
     } else {
@@ -1188,7 +1196,6 @@ fn requested_model(value: &Value) -> ApiResult<ModelId> {
         return Ok(ModelId::Base);
     }
     match value.as_str().and_then(ModelId::parse) {
-        Some(ModelId::Parakeet) => Err(error(StatusCode::UNPROCESSABLE_ENTITY, models::NOT_USABLE)),
         Some(model) => Ok(model),
         None => Err(error(
             StatusCode::BAD_REQUEST,
@@ -1520,6 +1527,7 @@ fn safe_child(directory: &Path, name: &Value) -> ApiResult<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models;
     use tower::ServiceExt;
 
     #[test]
@@ -1937,7 +1945,9 @@ mod tests {
         studio.shutdown.cancel();
     }
 
-    /// A studio whose FFmpeg and Whisper are `examples/fake_engine.rs`.
+    const PARAKEET: &str = "sherpa-onnx-offline";
+
+    /// A studio whose FFmpeg, Whisper and Parakeet are `examples/fake_engine.rs`.
     struct Bench {
         temp: tempfile::TempDir,
         studio: Arc<Studio>,
@@ -1951,7 +1961,16 @@ mod tests {
                 runtime: temp.path().join("runtime"),
             };
             let shutdown = CancellationToken::new();
-            let models = crate::models::tests::installed_turbo(
+            let test = std::env::current_exe().unwrap();
+            let name = format!("examples/fake_engine{}", std::env::consts::EXE_SUFFIX);
+            // How deep the test program is depends on the version of Cargo.
+            let engine = test
+                .ancestors()
+                .map(|folder| folder.join(&name))
+                .find(|file| file.is_file())
+                .expect("a filtered cargo test needs cargo build --examples before");
+            let models = crate::models::tests::installed_models(
+                &engine,
                 config.storage.join("models"),
                 &config.runtime,
                 shutdown.clone(),
@@ -1964,14 +1983,6 @@ mod tests {
             let base = bench.temp.path().join("runtime/models");
             std::fs::create_dir_all(&base).unwrap();
             std::fs::write(base.join(models::BASE_MODEL), "base").unwrap();
-            let test = std::env::current_exe().unwrap();
-            let name = format!("examples/fake_engine{}", std::env::consts::EXE_SUFFIX);
-            // How deep the test program is depends on the version of Cargo.
-            let engine = test
-                .ancestors()
-                .map(|folder| folder.join(&name))
-                .find(|file| file.is_file())
-                .expect("a filtered cargo test needs cargo build --examples before");
             std::fs::create_dir_all(bench.engine("ffmpeg").parent().unwrap()).unwrap();
             for name in ["ffmpeg", "ffprobe", "whisper-cli"] {
                 std::fs::copy(&engine, bench.engine(name)).unwrap();
@@ -1981,6 +1992,10 @@ mod tests {
 
         /// The path that `Runtime` looks for in this system.
         fn engine(&self, name: &str) -> PathBuf {
+            if name == PARAKEET {
+                let package = self.temp.path().join("data/models/parakeet-1");
+                return package.join(models::PARAKEET_ENGINE);
+            }
             let os = match std::env::consts::OS {
                 "windows" => "win32",
                 "macos" => "darwin",
@@ -2007,10 +2022,8 @@ mod tests {
         }
 
         /// Arguments of the last recognition.
-        fn arguments(&self) -> Vec<String> {
-            let file = self
-                .engine("whisper-cli")
-                .with_file_name("whisper-cli.args");
+        fn arguments(&self, name: &str) -> Vec<String> {
+            let file = self.engine(name).with_extension("args");
             let text = std::fs::read_to_string(file).unwrap();
             text.lines().map(str::to_owned).collect()
         }
@@ -2052,6 +2065,14 @@ mod tests {
 
         async fn finish(&self, id: &str) -> Value {
             self.reach(id, |view| view["state"] != "running").await
+        }
+
+        /// Windows does not delete the program of a running process.
+        fn assert_ended(&self, name: &str) {
+            let copy = self.temp.path().join("copy");
+            std::fs::copy(self.engine(name), &copy).unwrap();
+            std::fs::remove_file(self.engine(name)).unwrap();
+            std::fs::rename(copy, self.engine(name)).unwrap();
         }
 
         async fn remove_turbo(&self) -> StatusCode {
@@ -2113,7 +2134,7 @@ mod tests {
             assert_eq!(caption["words"][1]["text"], "avión");
             assert_eq!(caption["words"][1]["start"], 0.5);
             assert_eq!(caption["words"][1]["end"], 1.2);
-            let mut arguments = bench.arguments();
+            let mut arguments = bench.arguments("whisper-cli");
             assert!(value_of(&arguments, "-m").ends_with(file), "{arguments:?}");
             assert_eq!(value_of(&arguments, "-l"), language);
             // Only the model, the language and the folder of the job change.
@@ -2135,7 +2156,6 @@ mod tests {
             (json!("otro"), StatusCode::BAD_REQUEST),
             (json!("Turbo"), StatusCode::BAD_REQUEST),
             (json!(1), StatusCode::BAD_REQUEST),
-            (json!("parakeet"), StatusCode::UNPROCESSABLE_ENTITY),
         ] {
             let (status, answer) = bench.transcribe("demo", json!({"model":model})).await;
             assert_eq!(status, expected, "{model}");
@@ -2214,11 +2234,7 @@ mod tests {
             assert_eq!(view["state"], "cancelled", "{stage}");
             assert_eq!(view["model"], "turbo");
             if let Some(name) = engine {
-                // Windows does not delete the program of a running process.
-                let copy = bench.temp.path().join("copy");
-                std::fs::copy(bench.engine(name), &copy).unwrap();
-                std::fs::remove_file(bench.engine(name)).unwrap();
-                std::fs::rename(copy, bench.engine(name)).unwrap();
+                bench.assert_ended(name);
                 bench.order(name, "");
             }
             let id = bench.start(json!({})).await;
@@ -2302,5 +2318,131 @@ mod tests {
         bench.studio.stop().await;
         assert_eq!(bench.finish(&again).await["state"], "cancelled");
         assert!(std::fs::remove_file(bench.engine("whisper-cli")).is_ok());
+    }
+
+    #[tokio::test]
+    async fn parakeet_joins_the_windows_of_a_long_video_and_reports_each_one() {
+        let bench = Bench::new().await;
+        let long = bench.second_project();
+        let folder = bench.temp.path().join("data/projects").join(&long);
+        let manifest = folder.join("project.json");
+        let mut project: Value =
+            serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+        // The audio lasts longer than the video.
+        project["duration"] = json!(129.5);
+        std::fs::write(&manifest, project.to_string()).unwrap();
+        bench.order("ffmpeg", "135");
+        let body = json!({"model":"parakeet","language":"auto"});
+        let (status, answer) = bench.transcribe(&long, body).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+        let id = answer["id"].as_str().unwrap();
+        let seen = std::sync::Mutex::new(Vec::new());
+        let view = bench
+            .reach(id, |view| {
+                if view["label"] == "Reconociendo la voz con Parakeet…" {
+                    seen.lock().unwrap().push(view["progress"].as_f64());
+                }
+                view["state"] != "running"
+            })
+            .await;
+        assert_eq!(view["state"], "done", "{view}");
+        assert_eq!(view["model"], "parakeet");
+        let seen = seen.into_inner().unwrap();
+        assert!(seen.is_sorted(), "{seen:?}");
+        let mut words = Vec::new();
+        for caption in view["result"].as_array().unwrap() {
+            let own = caption["words"].as_array().unwrap();
+            assert_eq!(caption["start"], own[0]["start"]);
+            assert_eq!(caption["end"], own[own.len() - 1]["end"]);
+            words.extend(own.iter().cloned());
+        }
+        // One word for each second of audio, once and in its place.
+        assert_eq!(words.len(), 130);
+        for (second, word) in words.iter().enumerate() {
+            assert_eq!(word["text"], format!("ñ{second}"));
+            let start = word["start"].as_f64().unwrap();
+            assert!((start - second as f64).abs() < 0.02, "{word}");
+            assert!(word["end"].as_f64().unwrap() <= 129.5);
+        }
+        // The engine cannot open absolute paths with accents.
+        let arguments = bench.arguments(PARAKEET);
+        let job = format!("../../jobs/{id}/window-0.wav");
+        assert!(arguments.contains(&job), "{arguments:?}");
+        assert!(arguments.contains(&format!("--encoder={}", models::PARAKEET_ENCODER)));
+        bench.studio.shutdown.cancel();
+    }
+
+    #[tokio::test]
+    async fn parakeet_refuses_a_language_and_accepts_silence() {
+        let bench = Bench::new().await;
+        for language in [json!("es"), json!("otro"), json!(1)] {
+            let body = json!({"model":"parakeet","language":language});
+            let (status, answer) = bench.transcribe("demo", body).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{language}");
+            let message = answer["error"].as_str().unwrap();
+            assert!(message.contains("idioma automáticamente"));
+        }
+        assert!(!bench.engine("ffmpeg").with_extension("args").exists());
+        bench.order("ffmpeg", "silence");
+        for body in [
+            json!({"model":"parakeet"}),
+            json!({"model":"parakeet","language":null}),
+        ] {
+            let id = bench.start(body).await;
+            let view = bench.finish(&id).await;
+            assert_eq!(
+                (&view["state"], &view["result"]),
+                (&json!("done"), &json!([]))
+            );
+        }
+        let uri = "/api/models/parakeet";
+        assert_eq!(bench.send("DELETE", uri, json!({})).await.0, StatusCode::OK);
+        let body = json!({"model":"parakeet"});
+        let (status, _) = bench.transcribe("demo", body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        bench.studio.shutdown.cancel();
+    }
+
+    #[tokio::test]
+    async fn parakeet_ends_with_its_job_and_failures_change_nothing() {
+        let bench = Bench::new().await;
+        let editor = "/api/projects/demo/editor";
+        let before = bench.send("GET", editor, json!({})).await.1;
+        let body = json!({"model":"parakeet"});
+        for (order, reason) in [
+            ("fail", "(sin memoria)"),
+            ("corrupt", "no válida"),
+            ("uneven", "no válida"),
+            ("mute", "no válida"),
+        ] {
+            bench.order(PARAKEET, order);
+            let id = bench.start(body.clone()).await;
+            let view = bench.finish(&id).await;
+            assert_eq!(view["state"], "failed", "{order}");
+            let message = view["error"].as_str().unwrap();
+            assert!(message.contains(reason), "{message}");
+            assert!(message.contains("Whisper Base") && !message.contains("Config("));
+        }
+        bench.order(PARAKEET, "wait");
+        let started = bench.engine(PARAKEET).with_extension("args");
+        std::fs::remove_file(&started).unwrap();
+        let id = bench.start(body.clone()).await;
+        until(|| started.exists()).await;
+        let uri = "/api/models/parakeet";
+        let refused = bench.send("DELETE", uri, json!({})).await.0;
+        assert_eq!(refused, StatusCode::CONFLICT);
+        bench
+            .send("DELETE", &format!("/api/jobs/{id}"), json!({}))
+            .await;
+        assert_eq!(bench.finish(&id).await["state"], "cancelled");
+        bench.assert_ended(PARAKEET);
+        // The date of the program changed, so this use checks it again.
+        std::fs::remove_file(&started).unwrap();
+        let id = bench.start(body).await;
+        until(|| started.exists()).await;
+        assert_eq!(bench.send("GET", editor, json!({})).await.1, before);
+        bench.studio.stop().await;
+        assert_eq!(bench.finish(&id).await["state"], "cancelled");
+        bench.assert_ended(PARAKEET);
     }
 }

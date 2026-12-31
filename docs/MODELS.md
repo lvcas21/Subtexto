@@ -5,8 +5,8 @@ Turbo y Parakeet se descargan solo cuando el usuario lo pide. Una vez instalados
 funcionan sin red ni cuenta. La descarga únicamente pide el archivo: no envía audio,
 proyectos ni datos del equipo.
 
-El servidor puede transcribir con Base y con Turbo. El editor sigue usando Base hasta
-que tenga el selector (#39), y Parakeet todavía no transcribe (#37).
+El servidor puede transcribir con los tres. El editor sigue usando Base hasta que tenga el
+selector (#39). El motor de Parakeet solo funciona en Windows x64.
 
 ## Catálogo
 
@@ -142,7 +142,7 @@ Sin `model`, o con `null`, se usa Base. Nunca se cambia un modelo por otro:
 | 400 | El modelo no existe |
 | 404 | No está instalado, está incompleto o se sabe que está dañado |
 | 409 | En su lugar hay una carpeta ajena, o el proyecto tiene otro proceso en curso |
-| 422 | `parakeet`, hasta #37 |
+| 422 | `parakeet` con un `language` distinto de `auto` |
 | 429 | Ya hay otra transcripción con un modelo descargable, o dos trabajos en curso |
 
 El trabajo pasa por «Comprobando el modelo…», «Preparando el audio…» y «Reconociendo la
@@ -151,11 +151,49 @@ comprobar la huella hace fallar el trabajo con el mismo mensaje. Whisper informa
 avance cada 30 segundos de audio: hasta entonces `progress` es `null`, y la etiqueta
 añade los minutos transcurridos. No hay plazo máximo.
 
+Con Parakeet la última etapa es «Reconociendo la voz con Parakeet…». `progress` es `null`
+hasta terminar el primer grupo de ventanas y después avanza con cada uno, unos 50 segundos
+de audio. Un video más corto termina sin pasar por valores intermedios.
+
 Al fallar o cancelarse, el proceso ya terminó y el modelo quedó libre cuando el trabajo
 deja de estar `running`. El proyecto no cambia y se puede volver a generar con Base en
 ese momento. Cerrar la aplicación también termina el proceso.
 
 Los costos medidos están en [TRANSCRIPTION-QUALITY.md](TRANSCRIPTION-QUALITY.md).
+
+## Parakeet
+
+El código está en `crates/subtexto-core/src/parakeet.rs`.
+
+**Idioma.** `sherpa-onnx-offline` 2.0.4 solo tiene opciones de idioma para otras familias
+de modelos (Whisper, Canary, SenseVoice…), y su resultado no dice cuál detectó. Por eso se
+omite `language` o se envía `null` o `auto`. Cualquier otro valor recibe 422 antes de
+crear el trabajo, con el motivo en `error`. En fragmentos de una o dos palabras puede
+equivocarse de idioma.
+
+**Ventanas.** El motor necesita más memoria cuanto más largo es el audio (1,06 GB con 30 s
+y 2,13 GB con 120 s) y, con audio largo, puede omitir frases enteras. El audio se divide en
+ventanas de entre 12 y 18 segundos, que terminan en el momento más silencioso de ese margen.
+Cada una incluye un segundo más por cada lado. Una palabra se toma de la ventana donde cae
+su punto medio; si ambas la sitúan al otro lado del corte o en el suyo, se conserva una vez.
+Cada proceso recibe tres ventanas, porque cargar el modelo cuesta unos dos segundos.
+
+**Palabras.** Un espacio inicia una palabra, y la puntuación se une a la anterior sin
+alargar su tiempo. Se descartan las marcas del modelo, como `<unk>`. Las palabras sin
+duración reciben al menos 40 ms, y ninguna sale del video ni se cruza con otra. Una frase
+termina con el punto, tras una pausa de 0,8 s o al llegar a 43 caracteres, el límite que se
+usa con Whisper.
+
+**Rutas.** El motor no abre rutas absolutas con acentos. Se ejecuta desde la carpeta del
+modelo y recibe rutas relativas, así que el modelo y los trabajos deben estar en la misma
+carpeta de datos.
+
+**Ajustes descartados.** `--blank-penalty` reduce las omisiones, pero con ruido de fondo
+inventa frases. `modified_beam_search` omitió casi todo el texto de la muestra. `ort.config`
+no redujo la memoria en Windows x64: reservó unos 140 MB más con el mismo resultado.
+
+Si el motor falla o su respuesta no es válida, el trabajo termina en `failed` y propone
+volver a intentarlo o usar Base. El silencio no es un error: el resultado es una lista vacía.
 
 ## Usar un modelo desde Rust
 
