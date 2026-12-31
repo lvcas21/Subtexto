@@ -1532,7 +1532,7 @@ mod tests {
             ]
         );
         assert_eq!(list["models"][1]["downloadBytes"], 574_041_195);
-        assert_eq!(list["models"][2]["downloadBytes"], 515_741_826);
+        assert_eq!(list["models"][2]["downloadBytes"], 520_568_106);
 
         for (method, path, expected) in [
             ("POST", "/otro/download", StatusCode::NOT_FOUND),

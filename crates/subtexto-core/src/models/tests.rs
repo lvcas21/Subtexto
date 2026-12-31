@@ -265,7 +265,7 @@ fn the_catalogue_is_pinned_and_consistent() {
         }
     }
     let bytes = |index: usize| CATALOG[index].download_bytes();
-    assert_eq!((bytes(0), bytes(1)), (574_041_195, 515_741_826));
+    assert_eq!((bytes(0), bytes(1)), (574_041_195, 520_568_106));
     assert!(Origin::official().https_only);
 }
 
@@ -713,10 +713,9 @@ async fn base_is_always_available_and_cannot_change() {
 #[ignore = "needs the published packages"]
 async fn published_packages_install_from_local_files() {
     let folder = PathBuf::from(std::env::var_os("SUBTEXTO_PACKAGES").unwrap());
-    let engine = |models: Arc<Models>| async move {
-        let lease = models.acquire(ModelId::Parakeet).await.unwrap();
+    let engine = |lease: &Lease, arguments: &[String]| {
         let output = std::process::Command::new(lease.path(PARAKEET_ENGINE))
-            .arg("--help")
+            .args(arguments)
             .output()
             .unwrap();
         String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned()
@@ -764,11 +763,53 @@ async fn published_packages_install_from_local_files() {
         println!("{:.1?} {result:#?}", started.elapsed());
         assert_eq!(result.state, "installed");
         if published.id == ModelId::Parakeet {
-            let help = engine(models).await;
+            let lease = models.acquire(ModelId::Parakeet).await.unwrap();
+            let help = engine(&lease, &["--help".into()]);
             assert!(
                 help.contains("--nemo-ctc-model") || help.contains("--encoder"),
                 "{help}"
             );
+            // Optional: a recording and the result expected from this engine.
+            let (sample, expected) = (folder.join("sample.wav"), folder.join("sample.json"));
+            if !sample.exists() || !expected.exists() {
+                continue;
+            }
+            let option =
+                |name: &str, file: &str| format!("--{name}={}", lease.path(file).display());
+            let output = engine(
+                &lease,
+                &[
+                    option("encoder", PARAKEET_ENCODER),
+                    option("decoder", PARAKEET_DECODER),
+                    option("joiner", PARAKEET_JOINER),
+                    option("tokens", PARAKEET_TOKENS),
+                    option("provider", "model/ort.config").replace("provider=", "provider=cpu:"),
+                    "--model-type=nemo_transducer".into(),
+                    "--num-threads=6".into(),
+                    sample.display().to_string(),
+                ],
+            );
+            let line = output.lines().find(|line| line.starts_with('{'));
+            let result: serde_json::Value = serde_json::from_str(line.expect(&output)).unwrap();
+            let expected: serde_json::Value =
+                serde_json::from_slice(&fs::read(expected).unwrap()).unwrap();
+            println!("{}", result["text"]);
+            for field in ["text", "tokens"] {
+                assert_eq!(result[field], expected[field], "{field}");
+            }
+            // As numbers: one tool writes 6.0 and another 6.
+            let numbers = |value: &serde_json::Value| -> Vec<f64> {
+                let values = value.as_array().unwrap().iter();
+                values.map(|value| value.as_f64().unwrap()).collect()
+            };
+            for field in ["timestamps", "durations"] {
+                assert!(!numbers(&expected[field]).is_empty());
+                assert_eq!(
+                    numbers(&result[field]),
+                    numbers(&expected[field]),
+                    "{field}"
+                );
+            }
         }
     }
 }

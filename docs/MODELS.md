@@ -16,7 +16,7 @@ entorno pueden cambiar direcciones, huellas o rutas.
 | Modelo | Archivo | Bytes | SHA-256 |
 | --- | --- | ---: | --- |
 | `turbo` | [`ggml-large-v3-turbo-q5_0.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin) | 574 041 195 | `394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2` |
-| `parakeet` | [Motor sherpa-onnx 2.0.4](https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MD-Release-no-tts.tar.bz2) | 27 600 878 | `1499cb2ef70798fec2cd9061ef7d632b4cd437bb6505d253d19f8fa4156bba24` |
+| `parakeet` | [Motor sherpa-onnx 2.0.4](https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts.tar.bz2) | 32 427 158 | `156c0bc9d11c2e487988af145b1884e52b407930e4fbe5f0ff16fb65c7a639a8` |
 | `parakeet` | [Pesos v3 INT8](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2) | 488 140 948 | `45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d` |
 
 Solo se siguen redirecciones HTTPS hacia estos sitios:
@@ -31,10 +31,8 @@ CC BY 4.0, con atribución a NVIDIA, para los pesos de Parakeet. Los textos est�
 `crates/subtexto-core/licenses` y `resources/runtime`, y se copian en la carpeta
 `licenses` de cada modelo instalado.
 
-El motor de Parakeet necesita Microsoft Visual C++ 2015-2022 x64 (`MSVCP140.dll`,
-`MSVCP140_1.dll`, `VCRUNTIME140.dll` y `VCRUNTIME140_1.dll`). El paquete no incluye
-esos archivos y Windows no siempre los tiene: #37 debe resolverlo y #32 comprobarlo
-en una instalación limpia.
+Del motor de Parakeet se usa la variante `MT`, que incluye las bibliotecas de Visual C++.
+La variante `MD` exigiría tenerlas instaladas en Windows.
 
 ## Carpeta
 
@@ -101,6 +99,8 @@ inicio de `models.rs`.
 2. Actualizar este documento, `TERCEROS.txt` y las licencias.
 3. Probar la extracción con los archivos descargados en una carpeta:
    `SUBTEXTO_PACKAGES=<carpeta> node scripts/cargo.cjs test -p subtexto-core published -- --ignored --nocapture`.
+   Si la carpeta contiene `sample.wav` y `sample.json`, también transcribe la muestra
+   con Parakeet y compara texto y tiempos con el resultado esperado.
 
 Tras actualizar Subtexto, el modelo con la versión nueva aparece como `available`. La
 versión anterior no se usa, cuenta en `installedBytes` y se borra al instalar la nueva

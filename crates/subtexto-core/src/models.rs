@@ -142,27 +142,27 @@ static CATALOG: &[Package] = &[
         version: "2.0.4-v3-int8",
         downloads: &[
             Download {
-                url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MD-Release-no-tts.tar.bz2",
+                url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts.tar.bz2",
                 hosts: GITHUB,
-                size: 27_600_878,
-                sha256: "1499cb2ef70798fec2cd9061ef7d632b4cd437bb6505d253d19f8fa4156bba24",
+                size: 32_427_158,
+                sha256: "156c0bc9d11c2e487988af145b1884e52b407930e4fbe5f0ff16fb65c7a639a8",
                 content: Content::TarBz2 {
                     unpacked_limit: 100_000_000,
                     members: &[
                         Member {
-                            source: "sherpa-onnx-v2.0.4-win-x64-shared-MD-Release-no-tts/bin/sherpa-onnx-offline.exe",
+                            source: "sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts/bin/sherpa-onnx-offline.exe",
                             target: PARAKEET_ENGINE,
-                            size: 3_552_768,
+                            size: 3_924_480,
                         },
                         Member {
-                            source: "sherpa-onnx-v2.0.4-win-x64-shared-MD-Release-no-tts/bin/onnxruntime.dll",
+                            source: "sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts/bin/onnxruntime.dll",
                             target: "engine/onnxruntime.dll",
-                            size: 17_136_128,
+                            size: 17_799_168,
                         },
                         Member {
-                            source: "sherpa-onnx-v2.0.4-win-x64-shared-MD-Release-no-tts/bin/onnxruntime_providers_shared.dll",
+                            source: "sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts/bin/onnxruntime_providers_shared.dll",
                             target: "engine/onnxruntime_providers_shared.dll",
-                            size: 10_752,
+                            size: 104_960,
                         },
                     ],
                 },
