@@ -29,7 +29,8 @@ fn audio(order: &str) -> Vec<u8> {
     wav
 }
 
-/// It can skip the audio that does not begin with silence, or that lasts too long.
+/// It can skip the audio that does not begin with silence, or that lasts too long. With
+/// `partial`, long audio only gives its first 3 seconds and a part of it, all the others.
 fn recognize(file: &str, order: &str) -> String {
     let wav = fs::read(file).unwrap();
     assert!(wav.starts_with(b"RIFF") && &wav[36..40] == b"data");
@@ -37,11 +38,13 @@ fn recognize(file: &str, order: &str) -> String {
         .chunks_exact(2)
         .map(|sample| i16::from_le_bytes([sample[0], sample[1]]))
         .collect();
-    let skip = order == "shy" && samples[0] != 0 || order == "long" && samples.len() > 12 * RATE;
+    let long = samples.len() > 12 * RATE;
+    let skip = order == "shy" && samples[0] != 0 || order == "long" && long;
     let (mut tokens, mut times, mut lengths) = (Vec::new(), Vec::new(), Vec::new());
     let mut at = 0;
     for run in samples.chunk_by(|a, b| a == b) {
-        if run[0] > 0 && !skip {
+        let partial = order == "partial" && long != (run[0] <= 300);
+        if run[0] > 0 && !skip && !partial {
             tokens.push(r#"" ñ""#.to_owned());
             tokens.push(format!(r#""{}""#, run[0] / 100 - 1));
             let start = at as f64 / RATE as f64;
