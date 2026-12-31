@@ -1955,7 +1955,8 @@ mod tests {
 
     impl Bench {
         async fn new() -> Self {
-            let temp = tempfile::tempdir().unwrap();
+            // As in the profile of a user whose name has an accent.
+            let temp = tempfile::Builder::new().prefix("ñ").tempdir().unwrap();
             let config = Config {
                 storage: temp.path().join("data"),
                 runtime: temp.path().join("runtime"),
@@ -2135,7 +2136,7 @@ mod tests {
             assert_eq!(caption["words"][1]["start"], 0.5);
             assert_eq!(caption["words"][1]["end"], 1.2);
             let mut arguments = bench.arguments("whisper-cli");
-            assert!(value_of(&arguments, "-m").ends_with(file), "{arguments:?}");
+            assert_eq!(value_of(&arguments, "-m"), file);
             assert_eq!(value_of(&arguments, "-l"), language);
             // Only the model, the language and the folder of the job change.
             for option in ["-m", "-l", "-of", "-f"] {

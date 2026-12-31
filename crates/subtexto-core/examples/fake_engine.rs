@@ -96,7 +96,8 @@ fn main() {
             format!("{}.json", arguments[at + 1]),
             // Turbo can split the bytes of a letter between two tokens, as here.
             [
-                r#"{"transcription":[{"offsets":{"from":0,"to":1200},"text":" Hola avión","tokens":[
+                header(&arguments).as_slice(),
+                r#""transcription":[{"offsets":{"from":0,"to":1200},"text":" Hola avión","tokens":[
                 {"text":"[_BEG_]","offsets":{"from":0,"to":0}},
                 {"text":" Hola","offsets":{"from":0,"to":500}},
                 {"text":" avi"#
@@ -111,4 +112,15 @@ fn main() {
         .unwrap(),
         None => fs::write(arguments.last().unwrap(), audio(&order)).unwrap(),
     }
+}
+
+/// Whisper copies the path of the model with the encoding of Windows, not in UTF-8.
+fn header(arguments: &[String]) -> Vec<u8> {
+    let at = arguments.iter().position(|value| value == "-m").unwrap();
+    let model = &arguments[at + 1];
+    assert!(fs::metadata(model).unwrap().is_file());
+    let mut header = br#"{"params":{"model":""#.to_vec();
+    header.extend(model.replace('\\', "/").chars().map(|letter| letter as u8));
+    header.extend(br#""},"#);
+    header
 }

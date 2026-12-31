@@ -76,11 +76,19 @@ Límites de estos datos:
   medio minuto y el valor por minuto queda inflado. No se midieron videos largos.
 - La cobertura indica cuántas palabras tienen tiempos, no si son exactos.
 
-### Letras repartidas entre tokens
+### Codificación del archivo de Whisper
 
-Turbo puede separar los bytes de una letra con acento en dos tokens, y entonces el JSON
-de Whisper no es UTF-8 válido. Ocurrió en las dos muestras. Subtexto une esos bytes al
-formar cada palabra, sin perder el texto ni sus tiempos.
+`whisper-cli` 1.8.3 copia en su JSON la ruta de `-m` con la codificación de Windows. Si
+la carpeta del modelo tiene un acento, por ejemplo en el nombre del usuario, el archivo
+deja de ser UTF-8 válido y la transcripción se pierde al final, con cualquier modelo. Por
+eso Subtexto ejecuta Whisper desde esa carpeta y solo le pasa el nombre del archivo.
+
+El vocabulario de Turbo tiene 1476 tokens que contienen solo parte de una letra. Una letra
+se puede repartir entonces entre dos tokens, o entre dos frases si el modelo pone una
+marca de tiempo en medio. El corte por longitud no la parte, porque con `-sow` solo se
+hace antes de un espacio. Subtexto completa esas letras y conserva sus tiempos. No se
+observó en las muestras de esta página. Cualquier otro byte no válido se trata como un
+archivo dañado.
 
 ## Parakeet desde Subtexto
 

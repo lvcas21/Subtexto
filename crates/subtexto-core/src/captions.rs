@@ -1,4 +1,4 @@
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use serde::{de::Visitor, Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::fmt;
@@ -230,77 +230,141 @@ impl Offsets {
     }
 }
 
-/// Where a last letter that lacks some of its bytes starts.
-fn complete(bytes: &[u8]) -> usize {
-    match bytes.utf8_chunks().last() {
-        Some(chunk)
-            if std::str::from_utf8(chunk.invalid())
-                .is_err_and(|error| error.error_len().is_none()) =>
-        {
-            bytes.len() - chunk.invalid().len()
-        }
-        _ => bytes.len(),
+const DAMAGED: &str = "Whisper devolvió una transcripción dañada. Vuelve a generar los subtítulos.";
+
+/// Reads texts in order, completing each letter in the one that has its last byte.
+#[derive(Default)]
+struct Letters {
+    /// First bytes of a letter that continues in the next text.
+    pending: Vec<u8>,
+    /// Bytes read that were not valid UTF-8 where they were written.
+    loose: usize,
+}
+impl Letters {
+    fn read(&mut self, Bytes(bytes): &Bytes) -> Result<String> {
+        self.loose += loose_bytes(bytes);
+        self.pending.extend(bytes);
+        let whole = match std::str::from_utf8(&self.pending) {
+            Ok(text) => text.len(),
+            Err(error) if error.error_len().is_none() => error.valid_up_to(),
+            Err(_) => bail!(DAMAGED),
+        };
+        let rest = self.pending.split_off(whole);
+        let text = std::mem::replace(&mut self.pending, rest);
+        Ok(String::from_utf8(text)?)
     }
 }
 
-/// Whitespace starts a word. BPE continuations and punctuation extend it. A letter
-/// split between tokens is read whole in the last one, from the time of the first.
-fn whisper_words(segment: &Segment, start: f64, end: f64) -> Vec<Word> {
-    let mut spoken = Vec::new();
-    for token in segment.tokens.iter().flatten() {
-        if token.id.is_some_and(|id| id >= 50257) {
-            continue;
-        }
-        let Some(Bytes(text)) = &token.text else {
+fn loose_bytes(bytes: &[u8]) -> usize {
+    let chunks = bytes.utf8_chunks();
+    chunks.map(|chunk| chunk.invalid().len()).sum()
+}
+
+/// A token whose letters are complete.
+struct Spoken {
+    text: String,
+    /// In milliseconds, like Whisper.
+    offsets: Option<(f64, f64)>,
+    /// When its first letter started, in an earlier token.
+    since: Option<f64>,
+}
+
+struct Phrase {
+    text: String,
+    offsets: Option<(f64, f64)>,
+    tokens: Vec<Spoken>,
+}
+
+/// Every phrase and token of the file with its letters complete.
+fn read_phrases(json: &[u8]) -> Result<Vec<Phrase>> {
+    // `Bytes` accepts more than JSON does, so everything else is checked without them.
+    let valid: String = json.utf8_chunks().map(|chunk| chunk.valid()).collect();
+    serde_json::from_str::<Value>(&valid).context(DAMAGED)?;
+    let transcript: Transcript = serde_json::from_slice(json).context(DAMAGED)?;
+    let Some(segments) = transcript.transcription else {
+        bail!("Whisper devolvió una transcripción no válida.")
+    };
+    // A phrase ends where the model places a mark, which can also be inside a letter.
+    let (mut texts, mut tokens) = (Letters::default(), Letters::default());
+    let mut since = None;
+    let mut phrases = Vec::new();
+    for segment in segments {
+        let Some(text) = &segment.text else {
             continue;
         };
-        if text.starts_with(b"[_") && text.ends_with(b"_]") {
-            continue;
+        let text = texts.read(text)?;
+        let mut spoken = Vec::new();
+        for token in segment.tokens.iter().flatten() {
+            if token.id.is_some_and(|id| id >= 50257) {
+                continue;
+            }
+            let Some(bytes) = &token.text else {
+                continue;
+            };
+            if bytes.0.starts_with(b"[_") && bytes.0.ends_with(b"_]") {
+                continue;
+            }
+            let offsets = Offsets::read(&token.offsets);
+            let text = tokens.read(bytes)?;
+            spoken.push(Spoken {
+                offsets,
+                since: if text.is_empty() { None } else { since.take() },
+                text,
+            });
+            if tokens.pending.is_empty() {
+                since = None;
+            } else if since.is_none() {
+                since = offsets.map(|(from, _)| from);
+            }
         }
-        let Some((from, to)) = Offsets::read(&token.offsets) else {
+        phrases.push(Phrase {
+            text,
+            offsets: Offsets::read(&segment.offsets),
+            tokens: spoken,
+        });
+    }
+    if !texts.pending.is_empty()
+        || !tokens.pending.is_empty()
+        || texts.loose + tokens.loose != loose_bytes(json)
+    {
+        bail!(DAMAGED)
+    }
+    Ok(phrases)
+}
+
+/// Whitespace starts a word. BPE continuations and punctuation extend it.
+fn whisper_words(tokens: &[Spoken], start: f64, end: f64) -> Vec<Word> {
+    let mut words: Vec<Word> = Vec::new();
+    let mut spaced = false;
+    for token in tokens {
+        let Some((from, to)) = token.offsets else {
             return Vec::new();
         };
         if from < 0. || to < from {
             return Vec::new();
         }
         let from = (from / 1000.).clamp(start, end);
-        spoken.push((text, from, (to / 1000.).clamp(from, end)));
-    }
-    let mut words: Vec<Word> = Vec::new();
-    // Bytes of an unfinished letter, when they started and if a space precedes them.
-    let mut pending: Option<(Vec<u8>, f64)> = None;
-    let mut spaced = false;
-    for (index, (text, from, to)) in spoken.iter().enumerate() {
-        let (mut bytes, since) = pending.take().unwrap_or((Vec::new(), *from));
-        let joined = !bytes.is_empty();
-        bytes.extend_from_slice(text);
-        let cut = if index + 1 < spoken.len() {
-            complete(&bytes)
-        } else {
-            bytes.len()
-        };
-        if cut < bytes.len() {
-            let since = if cut == 0 { since } else { *from };
-            pending = Some((bytes.split_off(cut), since));
-        }
-        let text = String::from_utf8_lossy(&bytes);
-        let mut first = !text.starts_with(char::is_whitespace);
-        for part in text.split_whitespace() {
+        let to = (to / 1000.).clamp(from, end);
+        let since = token
+            .since
+            .map_or(from, |at| (at / 1000.).clamp(start, end));
+        let mut first = !token.text.starts_with(char::is_whitespace);
+        for part in token.text.split_whitespace() {
             if first && !spaced && !words.is_empty() {
                 let previous = words.last_mut().unwrap();
                 previous.text.push_str(part);
-                previous.end = previous.end.max(*to);
+                previous.end = previous.end.max(to);
             } else {
                 words.push(Word {
-                    start: if first { since } else { *from },
-                    end: *to,
+                    start: if first { since } else { from },
+                    end: to,
                     text: part.into(),
                 });
             }
             first = false;
         }
-        if !text.is_empty() {
-            spaced = (joined || pending.is_some()) && text.ends_with(char::is_whitespace);
+        if !token.text.is_empty() {
+            spaced = token.text.ends_with(char::is_whitespace);
         }
     }
     // Whisper can emit equal offsets for a short word. Give it one centisecond
@@ -329,29 +393,21 @@ fn whisper_words(segment: &Segment, start: f64, end: f64) -> Vec<Word> {
 
 /// Reads the JSON file of Whisper.
 pub fn read_whisper(json: &[u8], duration: f64) -> Result<Vec<Caption>> {
-    let transcript: Transcript = serde_json::from_slice(json)?;
-    let Some(segments) = transcript.transcription else {
-        bail!("Whisper devolvió una transcripción no válida.")
-    };
     let mut entries = Vec::new();
-    for segment in &segments {
-        let Some(Bytes(text)) = &segment.text else {
-            continue;
-        };
-        let text = String::from_utf8_lossy(text);
-        let text = text.trim();
+    for phrase in read_phrases(json)? {
+        let text = phrase.text.trim();
         if text.is_empty()
             || ((text.starts_with('[') || text.starts_with('('))
                 && (text.ends_with(']') || text.ends_with(')')))
         {
             continue;
         }
-        let Some((from, to)) = Offsets::read(&segment.offsets) else {
+        let Some((from, to)) = phrase.offsets else {
             continue;
         };
         let start = (from / 1000.).clamp(0., duration);
         let end = (to / 1000.).clamp(start, duration);
-        entries.push(serde_json::json!({ "start": start, "end": end, "text": text, "words": whisper_words(segment, start, end) }));
+        entries.push(serde_json::json!({ "start": start, "end": end, "text": text, "words": whisper_words(&phrase.tokens, start, end) }));
     }
     normalize_captions(&Value::Array(entries), duration)
 }
@@ -621,24 +677,109 @@ mod tests {
             words,
             [("Avión", 0., 0.5), ("à", 0.5, 0.7), ("😀", 0.7, 1.)]
         );
-        assert!(read_whisper(b"{", 1.).is_err());
         assert!(read_whisper(b"{}", 1.).is_err());
     }
 
-    /// One phrase whose tokens last 100 ms each.
-    fn read_tokens(text: &str, tokens: &[&[u8]]) -> Caption {
-        let mut json = br#"{"transcription":[{"offsets":{"from":0,"to":1000},"text":""#.to_vec();
-        json.extend(text.as_bytes());
-        json.extend(br#"","tokens":["#);
+    /// A phrase of one second whose tokens last 100 ms each.
+    fn phrase(start: usize, text: &[u8], tokens: &[&[u8]]) -> Vec<u8> {
+        let head = format!(
+            r#"{{"offsets":{{"from":{start},"to":{}}},"text":""#,
+            start + 1000
+        );
+        let mut json = [head.as_bytes(), text, br#"","tokens":["#].concat();
         for (index, token) in tokens.iter().enumerate() {
             json.extend(if index > 0 { &b","[..] } else { b"" });
             json.extend(br#"{"text":""#);
             json.extend(*token);
-            let (from, to) = (index * 100, index * 100 + 100);
+            let (from, to) = (start + index * 100, start + index * 100 + 100);
             json.extend(format!(r#"","offsets":{{"from":{from},"to":{to}}}}}"#).as_bytes());
         }
-        json.extend(b"]}]}");
+        json.extend(b"]}");
+        json
+    }
+
+    fn transcript(phrases: &[Vec<u8>]) -> Vec<u8> {
+        [b"{\"transcription\":[", &phrases.join(&b","[..])[..], b"]}"].concat()
+    }
+
+    fn read_tokens(text: &str, tokens: &[&[u8]]) -> Caption {
+        let json = transcript(&[phrase(0, text.as_bytes(), tokens)]);
         read_whisper(&json, 1.).unwrap().remove(0)
+    }
+
+    #[test]
+    fn letters_split_between_phrases_are_completed_in_the_second_one() {
+        let json = transcript(&[
+            phrase(0, b" un avi\xc3", &[b" un", b" avi", b"\xc3"]),
+            phrase(1000, b"\xb3n \xf0", &[b"\xb3", b"n", b" \xf0"]),
+            phrase(2000, b"\x9f", &[b"\x9f"]),
+            phrase(3000, b"\x98\x80 fin", &[b"\x98", b"\x80", b" fin"]),
+        ]);
+        let captions = read_whisper(&json, 4.).unwrap();
+        let read: Vec<_> = captions
+            .iter()
+            .map(|caption| {
+                let words = caption.words.iter();
+                let words: Vec<_> = words.map(|w| (w.text.as_str(), w.start, w.end)).collect();
+                (caption.text.as_str(), words)
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("un avi", vec![("un", 0., 0.1), ("avi", 0.1, 0.2)]),
+                ("ón", vec![("ón", 1., 1.2)]),
+                ("😀 fin", vec![("😀", 3., 3.2), ("fin", 3.2, 3.3)]),
+            ]
+        );
+    }
+
+    #[test]
+    fn damaged_files_are_refused() {
+        let good = |text: &[u8], token: &[u8]| transcript(&[phrase(0, text, &[token])]);
+        assert!(read_whisper(&good(b" hola", b" hola"), 1.).is_ok());
+        let mut cases = vec![b"{".to_vec()];
+        for bad in [
+            &b" ho\xffla"[..],
+            b" ho\nla",
+            b" hola\\uD800",
+            b" hola\xe2\x82",
+            b" ho\xe2\x82la",
+            b"\xb3 hola",
+        ] {
+            cases.push(good(bad, b" hola"));
+            cases.push(good(b" hola", bad));
+        }
+        // The end of a letter only counts right after its beginning.
+        cases.push(good(b" hola\xc3", b" hola\xb3"));
+        cases.push(transcript(&[phrase(
+            0,
+            b" hola",
+            &[b" hola\xc3", b" ", b"\xb3"],
+        )]));
+        // Outside the texts nothing is tolerated either.
+        for extra in [&b"\"model\":\"\xc3\","[..], b"\xff", b"\"a\":\"\n\","] {
+            cases.push([b"{", extra, &good(b" hola", b" hola")[1..]].concat());
+        }
+        for json in cases {
+            let error = read_whisper(&json, 1.).unwrap_err();
+            let shown = String::from_utf8_lossy(&json);
+            assert!(error.to_string().contains("dañada"), "{shown}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_token_with_only_a_space_separates_words() {
+        for tokens in [
+            &[b" un".as_slice(), b" ", b"avi", b"on"][..],
+            &[b" un ", b"avion"],
+            &[b" un", b"\xc2", b"\xa0", b" ", b"avion"],
+        ] {
+            let text = String::from_utf8(tokens.concat()).unwrap();
+            let caption = read_tokens(text.trim(), tokens);
+            let words: Vec<_> = caption.words.iter().map(|w| w.text.as_str()).collect();
+            assert_eq!(words, ["un", "avion"], "{tokens:?}");
+        }
     }
 
     #[test]
@@ -672,11 +813,6 @@ mod tests {
             let caption = read_tokens(text, &[text.as_bytes()]);
             assert_eq!(caption.text, text);
             assert_eq!(caption.words[0].text, text);
-        }
-        // Bytes that never become a letter only lose the times of their phrase.
-        for token in [&b" hola\xe2\x82"[..], b" hola\xff"] {
-            let caption = read_tokens("hola", &[token]);
-            assert_eq!((caption.text.as_str(), caption.words.len()), ("hola", 0));
         }
     }
     use serde_json::json;
