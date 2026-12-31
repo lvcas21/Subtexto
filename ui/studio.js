@@ -1532,15 +1532,21 @@ setupFontPicker({
   apply:patchStyle,
 });
 
+// A retry left from an earlier failure would load an outdated video over later work.
+async function openFromLibrary(...project) {
+  await loadProject(...project);
+  if (!state.importing) activity.finish();
+}
+
 setupLibrary({
   element:$('projects-dialog'), request:json, flush:async () => { video.pause(); save(); await saver.flush(); },
-  open:async document => loadProject(await json('/api/projects/' + document.mediaId),document,{saveChanges:false}),
+  open:async document => openFromLibrary(await json('/api/projects/' + document.mediaId),document,{saveChanges:false}),
   importNew:() => { importTarget = null; $('video-input').click(); },
   importInto:(row,mode) => { importTarget = {projectId:row.projectId,mode}; $('video-input').click(); },
   current:() => state.project?.projectId,
   busy:id => transcriptionTasks.has(id) || (id === state.project?.projectId && Boolean(state.exporting || state.silencing)),
   notify,
-  fallback:async () => { await loadProject(await json('/api/projects/demo')); },
+  fallback:async () => { await openFromLibrary(await json('/api/projects/demo')); },
 });
 
 setupUpdates({

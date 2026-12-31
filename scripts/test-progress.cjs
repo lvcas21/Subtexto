@@ -144,6 +144,11 @@ async function main(){
   await page.locator('.library-project[data-project-id="'+mine.projectId+'"]').getByRole('button',{name:'Abrir',exact:true}).click();
   await page.waitForFunction(id=>document.getElementById('save-status').dataset.projectId===id,kept3);await idle();
   assert(!await page.locator('.editor-grid').evaluate(node=>node.inert));
+  // An old retry must not survive opening the project: it would undo later work.
+  const kept4=await replaceUnopened();await $('projects-button').click();
+  await page.locator('.library-project[data-project-id="'+mine.projectId+'"]').getByRole('button',{name:'Abrir',exact:true}).click();
+  await page.waitForFunction(id=>document.getElementById('save-status').dataset.projectId===id&&!document.getElementById('projects-dialog').open,kept4);await idle();
+  assert(await $('activity').isHidden());
   console.log('PASS: biblioteca con carga y reintento; reemplazar bloquea solo el proyecto afectado y un reemplazo sin abrir no se pierde');
 
   let task={state:'running',label:'Reconociendo la voz…',progress:40,result:null};
