@@ -166,8 +166,8 @@ let model = lease.path(models::TURBO_MODEL);
 drop(lease);
 ```
 
-`acquire` espera a la comprobación del primer uso, que `cancel` interrumpe. Mientras exista el `Lease`, el modelo
-no se puede retirar, tampoco desde otro proceso.
+`acquire` espera a la comprobación del primer uso, que `cancel` interrumpe. Mientras
+exista el `Lease`, el modelo no se puede retirar, tampoco desde otro proceso.
 `ModelId::Base` siempre se obtiene. Las rutas de cada modelo son las constantes del
 inicio de `models.rs`.
 
