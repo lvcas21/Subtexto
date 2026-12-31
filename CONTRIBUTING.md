@@ -48,9 +48,8 @@ comprobaciones todavía no se ejecutan automáticamente en CI.
 
 ## Revisiones y publicaciones
 
-CodeRabbit conserva su configuración con revisiones y respuestas automáticas
-desactivadas. La aplicación puede seguir instalada. Sus cuotas y aprobación no forman
-parte de los requisitos de integración. No se contrata un plan de pago.
+Las PR se revisan con el diff y los cuatro checks obligatorios de GitHub Actions.
+El propietario da el visto bueno antes del squash.
 
 Main acumula tareas completas y comprobadas. Los releases agrupan cambios validados
 para los usuarios. El procedimiento está en [RELEASING.md](RELEASING.md).
