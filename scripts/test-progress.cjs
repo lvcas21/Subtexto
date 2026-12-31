@@ -123,7 +123,28 @@ async function main(){
   await $('activity-cancel').click();await idle();
   assert(!await page.locator('.editor-grid').evaluate(node=>node.inert));assert(await $('project-name').isEnabled());
   assert.equal((await json('/api/projects/'+mine.projectId+'/editor')).mediaId,mine.mediaId);
-  console.log('PASS: biblioteca con carga y reintento; reemplazar bloquea solo el proyecto afectado');
+  // The server already replaced the video: the old one must never be saved over it.
+  const replaceUnopened=async()=>{
+    await page.route('**/api/session',route=>route.request().method()==='POST'?route.fulfill({status:500,json:{error:'Fallo de prueba.'}}):route.continue());
+    await $('projects-button').click();page.once('dialog',dialog=>dialog.accept());
+    const input=page.waitForEvent('filechooser');
+    await page.locator('.library-project[data-project-id="'+mine.projectId+'"]').getByRole('button',{name:'Reemplazar video'}).click();
+    await (await input).setFiles(video);await stage('no se pudo abrir');await idle();
+    assert(await page.locator('.editor-grid').evaluate(node=>node.inert));assert(await $('export-button').isDisabled());
+    await page.waitForTimeout(600);await page.unroute('**/api/session');
+    return (await json('/api/projects/'+mine.projectId+'/editor')).mediaId;
+  };
+  const kept1=await replaceUnopened();assert.notEqual(kept1,mine.mediaId);
+  await $('activity-retry').click();await page.waitForFunction(id=>document.getElementById('save-status').dataset.projectId===id,kept1);await idle();
+  assert(await $('activity').isHidden());assert(!await page.locator('.editor-grid').evaluate(node=>node.inert));
+  const kept2=await replaceUnopened();assert.notEqual(kept2,kept1);
+  await page.reload();await page.waitForFunction(id=>document.getElementById('save-status').dataset.projectId===id,kept2);
+  assert.equal((await json('/api/projects/'+mine.projectId+'/editor')).mediaId,kept2);
+  const kept3=await replaceUnopened();await $('activity-close').click();await $('projects-button').click();
+  await page.locator('.library-project[data-project-id="'+mine.projectId+'"]').getByRole('button',{name:'Abrir',exact:true}).click();
+  await page.waitForFunction(id=>document.getElementById('save-status').dataset.projectId===id,kept3);await idle();
+  assert(!await page.locator('.editor-grid').evaluate(node=>node.inert));
+  console.log('PASS: biblioteca con carga y reintento; reemplazar bloquea solo el proyecto afectado y un reemplazo sin abrir no se pierde');
 
   let task={state:'running',label:'Reconociendo la voz…',progress:40,result:null};
   await page.route('**/api/projects/*/transcribe',async route=>{await new Promise(r=>setTimeout(r,900));await route.fulfill({json:{id:'controlled'}});});

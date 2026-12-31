@@ -61,7 +61,7 @@ const stateKey = 'subtexto-project-v1';
 const history = { past: [], future: [] };
 const state = {
   project: null, name: '', captions: [], style: { ...defaultStyle }, selected: null, updating:false,
-  current: 0, showCaptions: true, language: 'es', zoom: 1, importing: false, replacing: null, generating: null, exporting: null, silencing: null,
+  current: 0, showCaptions: true, language: 'es', zoom: 1, importing: false, replacing: null, outdated: false, generating: null, exporting: null, silencing: null,
 };
 const silence = { analysisId: null, plan: null, projectId: null };
 const transcriptionTasks = new Map();
@@ -159,7 +159,8 @@ function renderSaveStatus(status) {
 }
 
 function save() {
-  if (state.project && !state.updating) saver.enqueue(editorSnapshot());
+  // Once the server has replaced the open video, the old one must not be saved.
+  if (state.project && !state.updating && !state.outdated) saver.enqueue(editorSnapshot());
 }
 
 window.addEventListener('beforeunload', event => {
@@ -170,10 +171,10 @@ window.addEventListener('beforeunload', event => {
 });
 
 function renderButtons() {
-  const working = !state.project || state.project.empty || state.importing || state.updating;
+  const working = !state.project || state.project.empty || state.importing || state.updating || state.outdated;
   const processing = Boolean(state.generating || state.exporting || state.silencing);
-  // The video of the open project is being replaced: edits would be rejected.
-  const replacing = Boolean(state.replacing && state.replacing === state.project?.projectId);
+  // The video of the open project is being replaced, or was and is still to be opened: edits would be rejected.
+  const replacing = state.outdated || Boolean(state.replacing && state.replacing === state.project?.projectId);
   const editor = document.querySelector('.editor-grid');
   editor.inert = replacing;
   editor.setAttribute('aria-busy', String(Boolean(state.importing)));
@@ -247,6 +248,7 @@ async function loadProject(project, stored = null, {saveChanges = true} = {}) {
   video.pause();
   resetSilenceAnalysis();
   state.project = project;
+  state.outdated = false;
   state.project.projectId = document.projectId;
   renderTask();
   state.name = stored?.name || (project.id === 'demo' ? 'Proyecto de ejemplo' : project.name.replace(/\.[^.]+$/, ''));
@@ -1036,6 +1038,7 @@ async function importVideo(file, target = null, imported = null) {
         if (!operation.cancelled) activity.update({stage:'Copiando el video…', progress:value});
       }, target, operation);
       operation.cancelled = false;
+      if (target && target.projectId === state.project?.projectId) state.outdated = true;
     }
     activity.update({stage:'Abriendo el proyecto…', cancellable:false});
     await loadProject(project);
