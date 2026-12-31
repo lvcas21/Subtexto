@@ -1424,9 +1424,9 @@ async function deliverTranscription({projectId, logicalId, captions, originalCap
 }
 
 // What did not end with captions stays explained next to the button, or is said wherever the user is.
-function explainTranscription(projectId, logicalId, name, reason) {
+function explainTranscription(projectId, logicalId, reason, elsewhere) {
   transcriptionErrors.set(projectId, reason);
-  if (view !== 'editor' || state.project?.projectId !== logicalId) notify('«' + name + '»: ' + reason, true);
+  if (view !== 'editor' || state.project?.projectId !== logicalId) notify(elsewhere, true);
   else if ($('style-tab').classList.contains('active')) notify(reason, true);
 }
 
@@ -1459,7 +1459,8 @@ async function generate() {
     if (!job) {
       notify('Se canceló el reconocimiento.');
     } else if (!job.result.length) {
-      explainTranscription(projectId, logicalId, name, 'No se encontró voz en el audio. Los subtítulos no cambiaron.');
+      explainTranscription(projectId, logicalId, 'No se encontró voz en el audio. Los subtítulos no cambiaron.',
+        'No se encontró voz en el audio de «' + name + '». Los subtítulos no cambiaron.');
     } else {
       const captions = job.result.map(caption => ({...caption, id:newId()}));
       // In turn with the navigation: the project may be opening or closing right now.
@@ -1467,7 +1468,8 @@ async function generate() {
     }
   } catch (error) {
     failed = true;
-    explainTranscription(projectId, logicalId, name, 'No se pudieron generar los subtítulos. ' + error.message);
+    explainTranscription(projectId, logicalId, 'No se pudieron generar los subtítulos. ' + error.message,
+      'No se pudieron generar los subtítulos de «' + name + '». ' + error.message);
   } finally {
     transcriptionTasks.delete(logicalId);
     renderTask();
