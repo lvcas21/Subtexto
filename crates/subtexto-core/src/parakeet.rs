@@ -80,18 +80,19 @@ impl Runtime {
             let (mut again, mut missing) = (Vec::new(), Vec::new());
             for (index, window) in windows.iter().enumerate() {
                 let samples = speech.samples_of(window.clone()).await?;
-                if !skipped(&samples, seconds(window.start), &found[index]) {
+                let gaps = skipped(&samples, seconds(window.start), &found[index]);
+                if gaps.is_empty() {
                     continue;
                 }
                 let middle = window.start + samples.len() as u64 / 2;
                 if (samples.len() as u64) < 2 * HALF {
-                    missing.push((index, middle, 1));
+                    missing.push((index, gaps, None));
                     again.push((window.clone(), RATE));
                 } else {
                     let near = (middle - HALF / 2 - window.start) as usize;
                     let cut = quietest(&samples[near..near + HALF as usize]);
                     let cut = middle - HALF / 2 + cut as u64;
-                    missing.push((index, cut, 2));
+                    missing.push((index, gaps, Some(cut)));
                     again.push((window.start..cut + CONTEXT, 0));
                     again.push((cut - CONTEXT..window.end, 0));
                 }
@@ -101,14 +102,12 @@ impl Runtime {
                     .recognize(lease, &mut speech, &again, directory, control)
                     .await?
                     .into_iter();
-                for (index, cut, parts) in missing {
+                for (index, gaps, cut) in missing {
                     let mut all = second.next().unwrap_or_default();
-                    if parts == 2 {
+                    if let Some(cut) = cut {
                         join(&mut all, second.next().unwrap_or_default(), seconds(cut));
                     }
-                    if all.len() > found[index].len() {
-                        found[index] = all;
-                    }
+                    fill(&mut found[index], &all, &gaps);
                 }
             }
             for (cut, next) in cuts.into_iter().zip(found) {
@@ -312,9 +311,12 @@ fn quietest(samples: &[i16]) -> usize {
     (first + STEPS / 2) * STEP
 }
 
-/// Whether a part of the window without words sounds almost as loud as the rest: at
-/// least 3 seconds, or any length if there are no words. `start` is in seconds.
-fn skipped(samples: &[i16], start: f64, words: &[Word]) -> bool {
+/// Part of a window without words: its times and the position of the next word.
+type Gap = (f64, f64, usize);
+
+/// The parts of the window without words that sound almost as loud as the rest: of at
+/// least 3 seconds, or of any length if there are no words. `start` is in seconds.
+fn skipped(samples: &[i16], start: f64, words: &[Word]) -> Vec<Gap> {
     const STEP: usize = 320;
     let peaks: Vec<u16> = samples
         .chunks(STEP)
@@ -326,24 +328,51 @@ fn skipped(samples: &[i16], start: f64, words: &[Word]) -> bool {
     sorted.sort_unstable();
     let (quiet, top) = match sorted.last() {
         Some(top) => (sorted[sorted.len() / 10], *top),
-        None => return false,
+        None => return Vec::new(),
     };
     if samples.len() as u64 >= 2 * HALF && quiet > top / 5 {
-        return false;
+        return Vec::new();
     }
     // Below 32 there is only the rounding of a digital silence.
     let loud = (top / 10).max(32);
     let step = |time: f64| (((time - start) * 50.) as usize).min(peaks.len());
-    let starts = words.iter().map(|word| step(word.start));
-    let ends = words.iter().map(|word| step(word.end));
-    [0].into_iter()
-        .chain(ends)
-        .zip(starts.chain([peaks.len()]))
-        .filter(|(from, to)| *to > *from && (words.is_empty() || to - from >= 3 * 50))
-        .any(|(from, to)| {
+    let end = start + seconds(samples.len() as u64);
+    let starts = words.iter().map(|word| word.start).chain([end]);
+    let ends = [start].into_iter().chain(words.iter().map(|word| word.end));
+    ends.zip(starts)
+        .enumerate()
+        .map(|(next, (from, to))| (from, to, next))
+        .filter(|&(from, to, _)| {
+            let (from, to) = (step(from), step(to));
+            if to <= from || !words.is_empty() && to - from < 3 * 50 {
+                return false;
+            }
             let count = peaks[from..to].iter().filter(|peak| **peak > loud).count();
             count * 4 >= to - from
         })
+        .collect()
+}
+
+/// Adds what a second attempt recognized in the parts without words. Everything that the
+/// first one recognized stays, and is not repeated at the edges of those parts.
+fn fill(words: &mut Vec<Word>, again: &[Word], gaps: &[Gap]) {
+    let pairs = align(words, again);
+    let known: Vec<_> = again
+        .iter()
+        .enumerate()
+        .map(|(index, word)| {
+            pairs.iter().any(|pair| pair.1 == index)
+                || words.iter().any(|w| same_moment(times(w), times(word)))
+        })
+        .collect();
+    // From the last one, so that the positions of the others are still valid.
+    for &(from, to, next) in gaps.iter().rev() {
+        let new = again.iter().zip(&known).filter(|(word, known)| {
+            let middle = (word.start + word.end) / 2.;
+            !**known && (from..=to).contains(&middle)
+        });
+        words.splice(next..next, new.map(|(word, _)| word.clone()));
+    }
 }
 
 #[derive(Deserialize)]
@@ -381,6 +410,7 @@ fn read(line: &[u8], heard: Range<u64>, silence: u64) -> Result<Vec<Word>> {
                 loose += loose_bytes(&[byte]);
                 Bytes(vec![byte])
             }
+            None if token.0.starts_with(b"<0x") => bail!(INVALID),
             None if token.0.len() > 2 && token.0.starts_with(b"<") && token.0.ends_with(b">") => {
                 continue
             }
@@ -416,7 +446,9 @@ fn read(line: &[u8], heard: Range<u64>, silence: u64) -> Result<Vec<Word>> {
 
 fn lone_byte(token: &[u8]) -> Option<u8> {
     let digits = token.strip_prefix(b"<0x")?.strip_suffix(b">")?;
-    u8::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()
+    let digits: [u8; 2] = digits.try_into().ok()?;
+    let digit = |digit: u8| char::from(digit).to_digit(16);
+    Some((digit(digits[0])? * 16 + digit(digits[1])?) as u8)
 }
 
 /// A word while its tokens are being joined.
@@ -481,7 +513,9 @@ fn join(words: &mut Vec<Word>, mut next: Vec<Word>, cut: f64) {
         .filter(|r| pairs.iter().all(|pair| pair.1 != *r))
         .collect();
     // At its edges a window hears only a part of a word, and can write another there.
-    // If the one that heard it whole wrote something else, that is the good one.
+    // If the one that heard it whole wrote something else, that is the good one. This can also
+    // remove a real word that the other one missed. Some invented ones do not overlap either
+    // and end farther from the edge, so stricter rules added more errors than they avoided.
     let near = |a: (f64, f64), b: (f64, f64)| a.0 < b.1 + PIECE && b.0 < a.1 + PIECE;
     let damaged_left = |l: usize| {
         let time = (left[l].start, left[l].end);
@@ -544,6 +578,10 @@ fn join(words: &mut Vec<Word>, mut next: Vec<Word>, cut: f64) {
     words.extend(rest);
 }
 
+fn times(word: &Word) -> (f64, f64) {
+    (word.start, word.end)
+}
+
 /// Whether two windows wrote the same sound, by the time that they share.
 fn same_moment(a: (f64, f64), b: (f64, f64)) -> bool {
     let shared = a.1.min(b.1) - a.0.max(b.0);
@@ -556,39 +594,59 @@ fn align(left: &[Word], right: &[Word]) -> Vec<(usize, usize)> {
     let texts = |words: &[Word]| -> Vec<_> { words.iter().map(|w| plain(&w.text)).collect() };
     let (left_texts, right_texts) = (texts(left), texts(right));
     let delay = |l: usize, r: usize| right[r].start - left[l].start;
+    let equal = |l: usize, r: usize| {
+        l < left.len()
+            && r < right.len()
+            && left_texts[l] == right_texts[r]
+            && delay(l, r).abs() <= DRIFT
+    };
+    // Equal words that do not even overlap can be a repetition. They can be the same one if
+    // the word before or after them is common too, and the delay did not shrink between both:
+    // it grows towards the end of the left window.
+    let follows = |l: usize, r: usize| {
+        equal(l, r) && equal(l + 1, r + 1) && delay(l + 1, r + 1) - delay(l, r) > -SHORTEST_WORD
+    };
+    // Whether a row of common words like that has one that overlaps.
+    let mut firm = vec![vec![false; right.len() + 1]; left.len() + 1];
+    for l in 0..left.len() {
+        for r in 0..right.len() {
+            firm[l][r] = equal(l, r)
+                && (delay(l, r).abs() < SHORTEST_WORD
+                    || left[l].end.min(right[r].end) > left[l].start.max(right[r].start)
+                    || l > 0 && r > 0 && firm[l - 1][r - 1] && follows(l - 1, r - 1));
+        }
+    }
     // Best value of the words from each position to the end.
     let mut best = vec![vec![0_f64; right.len() + 1]; left.len() + 1];
-    let value = |best: &[Vec<f64>], l: usize, r: usize| {
-        (left_texts[l] == right_texts[r] && delay(l, r).abs() <= DRIFT)
-            // The delay only decides between alignments with the same words.
-            .then(|| 1. - delay(l, r).abs() / 100. + best[l + 1][r + 1])
-    };
     for l in (0..left.len()).rev() {
         for r in (0..right.len()).rev() {
-            let skip = best[l + 1][r].max(best[l][r + 1]);
-            best[l][r] = value(&best, l, r).map_or(skip, |value| value.max(skip));
+            firm[l][r] |= firm[l + 1][r + 1] && follows(l, r);
+            best[l][r] = best[l + 1][r].max(best[l][r + 1]);
+            let worth = if firm[l][r] {
+                1.
+            } else if follows(l, r) || l > 0 && r > 0 && follows(l - 1, r - 1) {
+                // Two of these are not worth one that is certain.
+                0.4
+            } else {
+                continue;
+            };
+            // The delay only decides between alignments with the same words.
+            let value = worth - delay(l, r).abs() / 100. + best[l + 1][r + 1];
+            best[l][r] = best[l][r].max(value);
         }
     }
     let (mut l, mut r) = (0, 0);
     let mut pairs = Vec::new();
     while l < left.len() && r < right.len() {
-        if value(&best, l, r) == Some(best[l][r]) {
+        if best[l][r] == best[l + 1][r] {
+            l += 1;
+        } else if best[l][r] == best[l][r + 1] {
+            r += 1;
+        } else {
             pairs.push((l, r));
             (l, r) = (l + 1, r + 1);
-        } else if best[l + 1][r] >= best[l][r + 1] {
-            l += 1;
-        } else {
-            r += 1;
         }
     }
-    // Equal words that do not even overlap can be a repetition. They are the same if the
-    // word before or after them is common too.
-    let all = pairs.clone();
-    pairs.retain(|&(l, r)| {
-        left[l].end.min(right[r].end) > left[l].start.max(right[r].start)
-            || all.contains(&(l + 1, r + 1))
-            || l > 0 && r > 0 && all.contains(&(l - 1, r - 1))
-    });
     pairs
 }
 
@@ -719,25 +777,65 @@ mod tests {
 
     #[test]
     fn long_parts_with_voice_and_without_words_are_noticed() {
+        let gap =
+            |samples: &[i16], start, words: &[Word]| !skipped(samples, start, words).is_empty();
         let mut samples = vec![1000_i16; 10 * RATE as usize];
         // A steady noise.
-        assert!(!skipped(&samples, 5., &[]));
+        assert!(!gap(&samples, 5., &[]));
         for second in samples.chunks_mut(RATE as usize) {
             second[..RATE as usize / 5].fill(0);
         }
         let words = |list: &[(f64, f64)]| -> Vec<Word> {
             list.iter().map(|(a, b)| word(*a, *b, "a")).collect()
         };
-        assert!(skipped(&samples, 5., &[]));
-        assert!(skipped(&samples, 5., &words(&[(5., 7.), (11., 15.)])));
-        assert!(skipped(&samples, 5., &words(&[(14., 15.)])));
-        assert!(!skipped(&samples, 5., &words(&[(5., 7.), (9., 12.5)])));
+        assert!(gap(&samples, 5., &[]));
+        assert!(gap(&samples, 5., &words(&[(5., 7.), (11., 15.)])));
+        assert!(gap(&samples, 5., &words(&[(14., 15.)])));
+        assert!(!gap(&samples, 5., &words(&[(5., 7.), (9., 12.5)])));
         // The part without words is a pause.
         samples[2 * RATE as usize..6 * RATE as usize].fill(40);
-        assert!(!skipped(&samples, 5., &words(&[(5., 7.), (11., 15.)])));
-        assert!(!skipped(&vec![3; RATE as usize], 0., &[]));
-        assert!(skipped(&vec![300; RATE as usize / 3], 0., &[]));
-        assert!(!skipped(&[], 0., &[]));
+        assert!(!gap(&samples, 5., &words(&[(5., 7.), (11., 15.)])));
+        assert!(!gap(&vec![3; RATE as usize], 0., &[]));
+        assert!(gap(&vec![300; RATE as usize / 3], 0., &[]));
+        assert!(!gap(&[], 0., &[]));
+    }
+
+    #[test]
+    fn a_second_attempt_only_adds_what_the_first_one_skipped() {
+        let filled = |first: &[(f64, f64, &str)], again: &[(f64, f64, &str)], gaps: &[Gap]| {
+            let words = |list: &[(f64, f64, &str)]| -> Vec<Word> {
+                list.iter().map(|(a, b, text)| word(*a, *b, text)).collect()
+            };
+            let mut all = words(first);
+            fill(&mut all, &words(again), gaps);
+            texts(&all).join(" ")
+        };
+        let first = [
+            (0.4, 0.6, "Tú"),
+            (0.6, 0.8, "has"),
+            (0.8, 1.2, "muerto"),
+            (6., 6.3, "pero"),
+            (6.4, 6.6, "él"),
+        ];
+        let gaps = [(1.2, 6., 3), (6.6, 10., 5)];
+        // Without the beginning, with other times for a word at the edge, and with another
+        // text outside the gaps.
+        let again = [
+            (0.4, 0.6, "Twas"),
+            (1.1, 1.5, "muerto,"),
+            (1.6, 1.7, "en"),
+            (1.7, 2.4, "mansedumbre."),
+            (5.8, 6.1, "Pero"),
+            (6.2, 6.6, "el"),
+            (7., 7.3, "vino"),
+        ];
+        let text = filled(&first, &again, &gaps);
+        assert_eq!(text, "Tú has muerto en mansedumbre. pero él vino");
+        // A repetition inside the gap is another word.
+        let text = filled(&first, &[(1.6, 2., "muerto"), (6., 6.3, "pero")], &gaps);
+        assert_eq!(text, "Tú has muerto muerto pero él");
+        assert_eq!(filled(&first, &[], &gaps), "Tú has muerto pero él");
+        assert_eq!(filled(&[], &[(0., 0.2, "sí")], &[(0., 0.9, 0)]), "sí");
     }
 
     #[test]
@@ -768,6 +866,10 @@ mod tests {
             br#"" a\ud800","b""#,
             b"\xc3\" a\",\"b\"", // Outside a text.
             b"\" a\",\"<\xc3>\"",
+            b"\" a\",\"<0xGG>\"",
+            b"\" a\",\"<0x+F>\"",
+            b"\" a\",\"<0x4>\"",
+            b"\" a\",\"<0x\"",
         ] {
             let error = line(damaged).unwrap_err().to_string();
             assert_eq!(error, INVALID, "{}", String::from_utf8_lossy(damaged));
@@ -907,6 +1009,57 @@ mod tests {
     }
 
     #[test]
+    fn equal_words_apart_are_two_if_their_neighbours_did_not_move() {
+        // Each window heard one, and the next word has the same times in both.
+        let quiero = (16.3, 16.6, "quiero");
+        let left = [(15.84, 16., "no"), quiero];
+        let right = [(16.08, 16.24, "no"), quiero];
+        assert_eq!(joined(16., &left, &right), "no no quiero");
+        assert_eq!(joined(16.3, &left, &right), "no no quiero");
+    }
+
+    /// With the same times in both windows, the seam cannot be noticed.
+    #[test]
+    fn windows_that_agree_give_the_original_words_for_any_cut() {
+        let mut seed = 7_u64;
+        let mut random = |below: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % below
+        };
+        for round in 0..400 {
+            // With few different words, many are repeated in a row.
+            let different = 1 + round % 6;
+            let mut at = 0;
+            let words: Vec<_> = (0..40)
+                .map(|_| {
+                    // In the steps of the engine, often without a pause.
+                    let start = at + random(3) * random(5);
+                    at = start + 1 + random(9);
+                    let text = ["no", "de", "la", "que", "sí", "y"][random(different) as usize];
+                    word(start as f64 * 0.08, at as f64 * 0.08, text)
+                })
+                .collect();
+            for cut in 0..at {
+                let cut = cut as f64 * 0.08 + 0.03;
+                let mut all: Vec<_> = words
+                    .iter()
+                    .filter(|w| w.end <= cut + 1.)
+                    .cloned()
+                    .collect();
+                let right = words.iter().filter(|w| w.start >= cut - 1.).cloned();
+                join(&mut all, right.collect(), cut);
+                let times = |words: &[Word]| -> Vec<_> {
+                    words
+                        .iter()
+                        .map(|w| (w.start, w.end, w.text.clone()))
+                        .collect()
+                };
+                assert_eq!(times(&all), times(&words), "{cut}");
+            }
+        }
+    }
+
+    #[test]
     fn times_that_differ_between_windows_do_not_repeat_words() {
         // Measured with the engine: "el" and "tren" do not even overlap.
         let left = [
@@ -927,6 +1080,29 @@ mod tests {
             joined(63.1, &left, &right),
             "pilares. Cuando el tren arrancó"
         );
+    }
+
+    #[test]
+    fn words_that_moved_together_are_the_same() {
+        // Measured with the engine: none of these overlaps with itself.
+        let left = [
+            (484.84, 485.4, "sonda."),
+            (486.12, 486.28, "Y"),
+            (486.28, 486.52, "allí."),
+        ];
+        let right = [(486.32, 486.64, "Y"), (486.64, 487.2, "allí,")];
+        assert_eq!(joined(485.8, &left, &right), "sonda. Y allí,");
+        let left = [
+            (163.58, 163.74, "Pero,"),
+            (163.82, 164.06, "como"),
+            (164.06, 164.14, "era"),
+        ];
+        let right = [
+            (163.76, 163.92, "Pero,"),
+            (164.08, 164.32, "como"),
+            (164.32, 164.64, "eran"),
+        ];
+        assert_eq!(joined(163.48, &left, &right), "Pero, como eran");
     }
 
     #[test]

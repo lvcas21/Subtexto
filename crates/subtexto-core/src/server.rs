@@ -2376,8 +2376,9 @@ mod tests {
     #[tokio::test]
     async fn parakeet_tries_again_the_windows_that_it_skipped() {
         let bench = Bench::new().await;
-        // A long window is divided and a short one receives silence.
-        for (seconds, order) in [(17, "long"), (3, "shy")] {
+        // A long window is divided and a short one receives silence. The words of the first
+        // attempt stay even if the second one does not recognize them.
+        for (seconds, order) in [(17, "long"), (3, "shy"), (17, "partial")] {
             bench.order("ffmpeg", &seconds.to_string());
             bench.order(PARAKEET, order);
             let id = bench.start(json!({"model":"parakeet"})).await;
