@@ -438,6 +438,14 @@ async function dataSafety(file){
   await page.route('**/api/projects/*/editor',async route=>{if(route.request().method()!=='PUT')return route.continue();const response=await route.fetch();onDiskNow();await paused;await route.fulfill({response});});
   done=true;await arrivedDisk;await leaveOther('Durante el guardado');await page.evaluate(()=>{document.getElementById('toast').textContent='';});respond();await toast('Subtítulos guardados en');await allowPut();
   assert.equal((await editor(g)).captions[0].text,'Voz');assert.equal(await waitingText(),'Durante el guardado','entrega fuera del editor');
+  // One that another window had already rejected before the save is superseded, although it was never offered here.
+  await fresh();await transcribe();await leaveOther('Antiguo');await second.reload();
+  const rejected=second.waitForEvent('dialog').then(dialog=>dialog.dismiss());await openCard(second,g);await rejected;assert.equal(await waitingText(),'Antiguo');
+  await enterProjects(page);done=true;await toast('Subtítulos guardados en');
+  const offered=[],note=dialog=>{offered.push(dialog.message());return dialog.dismiss();};page.on('dialog',note);
+  await openCard(page,g);page.off('dialog',note);
+  assert.equal(offered.length,0,'antiguo ofrecido sobre el nuevo');assert.equal(await waitingText(),undefined,'antiguo sin retirar');
+  assert.equal(await text().inputValue(),'Voz');assert.equal((await editor(g)).captions[0].text,'Voz');
   // Rejected by the disk, the applied result waits and is offered over the version loaded.
   await fresh();await transcribe();await put(g,{captions:cue('De otro cliente')});done=true;
   const load=$('save-status').getByRole('button',{name:'Cargar la versión del disco'});await load.waitFor();

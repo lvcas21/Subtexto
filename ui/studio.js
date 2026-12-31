@@ -1399,10 +1399,12 @@ async function deliverTranscription({projectId, logicalId, captions, originalCap
     const {document, pending} = await recoverDocument(projectId);
     if (pending || document.mediaId !== projectId || document.deleted || document.archived
         || (document.generation ?? 0) !== originalGeneration || !sameCaptions(document.captions, originalCaptions)) throw new Error('El proyecto cambió.');
+    // What is waiting now is older than this result, whoever left it. Another window may still write during the save.
+    const earlier = readStored(resultKey(logicalId));
     const saved = await json(editorUrl(projectId), {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...document, captions, selected:captions[0].id})});
     cacheSaved(saved);
     // An earlier result of this video must not be offered over the one just saved.
-    forgetTranscription(logicalId, knownResult(projectId));
+    forgetTranscription(logicalId, {projectId, stored:earlier?.projectId === projectId && JSON.stringify(earlier)});
     if (state.project?.projectId === logicalId && !holds(document)) closeProject();
     else if (state.project?.projectId === logicalId) {
       saver.register(saved);
