@@ -102,8 +102,9 @@ export function setupLibrary({request, serialize, prepare, open, openExample, im
     more.className = 'library-more';
     const manage = body => run(() => serialize(async () => {
       // A fresh revision, after recovering what the browser still kept.
-      const document = await prepare(row.projectId);
-      changed(await send('/api/library/' + row.projectId, 'PATCH', {...body, revision:document.revision, generation:document.generation ?? 0}));
+      const prepared = await prepare(row.projectId);
+      const {revision, generation = 0} = prepared.document;
+      changed(await send('/api/library/' + row.projectId, 'PATCH', {...body, revision, generation}), prepared);
     }));
     if (!row.deleted && !row.archived) {
       actions.append(action('Abrir', () => run(() => open(row.projectId), 'Abriendo «' + row.name + '»…')));

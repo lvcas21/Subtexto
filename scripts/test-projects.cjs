@@ -211,6 +211,110 @@ async function views(file){
   console.log('PASS: la exportación se queda en su diálogo hasta cancelar');
 }
 
+// Nothing that replaces a document, its revision or its draft may drop data.
+async function dataSafety(file){
+  const upload=async name=>(await json('/api/projects?name='+name,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:fs.readFileSync(file)})).id;
+  const editor=id=>json('/api/projects/'+id+'/editor'),cue=text=>[{id:'cue',start:0,end:2,text}];
+  const put=async(id,change)=>json('/api/projects/'+id+'/editor',{...post({...await editor(id),...change}),method:'PUT'});
+  const context=await browser.newContext({viewport:{width:1280,height:800}});await context.tracing.start({screenshots:true,snapshots:true});
+  const page=await context.newPage();const errors=[];page.on('pageerror',error=>errors.push(error.message));
+  const $=id=>page.locator('#'+id),text=()=>page.getByLabel('Texto del subtítulo 1',{exact:true});
+  const act=(id,name)=>cardOf(page,id).getByRole('button',{name,exact:true}).click();
+  const failPut=()=>page.route('**/api/projects/*/editor',route=>route.request().method()==='PUT'?route.fulfill({status:500,json:{error:'Fallo de escritura.'}}):route.continue());
+  const allowPut=()=>page.unroute('**/api/projects/*/editor');
+  const draft=id=>page.evaluate(id=>JSON.parse(localStorage.getItem('subtexto-draft-v2:'+id)),id);
+  const keep=(document,change)=>page.evaluate(([document,change])=>localStorage.setItem('subtexto-draft-v2:'+document.projectId,JSON.stringify({...document,id:document.mediaId,storageVersion:2,writerId:'interrumpido',sequence:5,dirty:true,...change})),[document,change]);
+  const clean=id=>page.waitForFunction(id=>!JSON.parse(localStorage.getItem('subtexto-draft-v2:'+id)).dirty,id);
+  const toast=text=>page.waitForFunction(text=>document.getElementById('toast').textContent.includes(text),text);
+  const a=await upload('Seguro.mp4');await put(a,{captions:cue('Uno')});
+  await page.goto(origin);await cardOf(page,a).waitFor();
+
+  // Renaming here after another client saved: its work is loaded, not hidden behind the new revision.
+  await openCard(page,a);await enterProjects(page);
+  await put(a,{captions:cue('De otro cliente'),language:'en',style:{x:27,y:40}});
+  page.once('dialog',dialog=>dialog.accept('Renombrado'));await act(a,'Renombrar');await cardOf(page,a).getByRole('heading',{name:'Renombrado'}).waitFor();
+  await openCard(page,a);assert.equal(await text().inputValue(),'De otro cliente');assert.equal(await $('language').inputValue(),'en');
+  await $('project-name').fill('Después');await enterProjects(page);
+  let document=await editor(a);assert.equal(document.name,'Después');assert.equal(document.captions[0].text,'De otro cliente');assert.equal(document.language,'en');assert.equal(document.style.x,27);
+  // Neither archiving and restoring, nor the result of a transcription, hide it.
+  await put(a,{language:'pt'});await act(a,'Archivar');await cardOf(page,a).waitFor({state:'detached'});
+  await page.locator('[data-filter="archived"]').click();await act(a,'Restaurar');await cardOf(page,a).waitFor({state:'detached'});await page.locator('[data-filter="active"]').click();
+  await openCard(page,a);assert.equal(await $('language').inputValue(),'pt');
+  let done=false;
+  await page.route('**/api/projects/*/transcribe',route=>route.fulfill({json:{id:'voz'}}));
+  await page.route('**/api/jobs/voz',route=>route.fulfill({json:{state:done?'done':'running',label:'Reconociendo…',progress:30,result:done?[{start:0,end:1,text:'Voz'}]:null}}));
+  const transcribe=async()=>{done=false;await $('generate').click();await $('confirm-generate').click();await page.waitForFunction(()=>!document.getElementById('cancel-task').disabled);};
+  await transcribe();await enterProjects(page);await put(a,{language:'fr'});done=true;await toast('Subtítulos guardados en');
+  await openCard(page,a);assert.equal(await text().inputValue(),'Voz');assert.equal(await $('language').inputValue(),'fr');
+  console.log('PASS: las acciones de Proyectos no ocultan lo que guardó otro cliente');
+
+  // Corrections made in the open editor are kept, saved or not, until the result is accepted.
+  const result=()=>page.evaluate(id=>localStorage.getItem('subtexto-transcription-result:'+id),a);
+  for(const wait of [true,false]){
+    const fix=wait?'Corregido y guardado':'Corregido sin guardar';
+    await transcribe();if(!wait)await failPut();
+    await text().fill(fix);if(wait)await clean(a);else await toast('Fallo de escritura');
+    const asked=new Promise(resolve=>page.once('dialog',async dialog=>{await dialog.dismiss();resolve(dialog.message());}));
+    done=true;assert.match(await asked,/transcripción terminada/);await toast('Se conservan tus cambios');
+    assert.equal(await text().inputValue(),fix);assert(await result());
+    if(!wait){await allowPut();await enterProjects(page);}
+    await clean(a);assert.equal((await editor(a)).captions[0].text,fix);
+  }
+  // Applied without asking, because nothing changed: also kept until the disk has it.
+  page.once('dialog',dialog=>dialog.dismiss());await openCard(page,a);
+  const retry=$('save-status').getByRole('button',{name:'Reintentar'});
+  await transcribe();await failPut();done=true;await retry.waitFor();
+  assert.equal(await text().inputValue(),'Voz');assert(await result());
+  await allowPut();await retry.click();await clean(a);assert.equal(await result(),null);
+  await $('undo').click();await clean(a);await enterProjects(page);
+  await page.evaluate(([id,captions])=>localStorage.setItem('subtexto-transcription-result:'+id,JSON.stringify({projectId:id,captions})),[a,cue('Voz')]);
+  // Once accepted, it is forgotten only when the disk has it.
+  await failPut();page.once('dialog',dialog=>dialog.accept());await openCard(page,a);
+  await retry.waitFor();assert.equal(await text().inputValue(),'Voz');assert(await result());
+  await allowPut();await retry.click();await clean(a);
+  assert.equal(await result(),null);assert.equal((await editor(a)).captions[0].text,'Voz');
+  await $('undo').click();assert.equal(await text().inputValue(),'Corregido sin guardar');
+  console.log('PASS: la transcripción no pisa correcciones del editor abierto y su resultado espera al guardado');
+
+  // Playing during a slow save does not go on in Proyectos.
+  let release,reached;const held=new Promise(resolve=>{release=resolve;}),waiting=new Promise(resolve=>{reached=resolve;});
+  await clean(a);await page.route('**/api/projects/*/editor',async route=>{reached();await held;await route.continue();},{times:1});
+  await text().fill('Guardado lento');await $('projects-button').click();await waiting;
+  await $('play').click();await page.waitForFunction(()=>!document.getElementById('video').paused);release();
+  await $('projects-view').waitFor({state:'visible'});assert(await $('video').evaluate(video=>video.paused));
+  console.log('PASS: el video queda en pausa al salir aunque se reanude durante el guardado');
+
+  // While a recovered draft cannot be saved, no action of the list may replace it.
+  const b=await upload('Pendiente.mp4');await put(b,{captions:cue('Disco B')});await keep(await editor(b),{captions:cue('Borrador B')});
+  await failPut();await page.reload();await cardOf(page,b).waitFor();
+  for(const [name,answer] of [['Archivar'],['A la papelera',''],['Renombrar','Otro nombre'],['Duplicar']]){
+    const before=(await json('/api/library')).length;
+    if(answer!==undefined)page.once('dialog',dialog=>dialog.accept(answer));
+    await act(b,name);await page.waitForFunction(()=>/sin guardar\. Ábrelo/.test(document.getElementById('library-status').textContent));
+    await page.waitForFunction(()=>!document.getElementById('new-project').disabled);
+    assert.equal((await draft(b)).captions[0].text,'Borrador B',name);assert.equal((await json('/api/library')).length,before);
+    await $('library-search').fill('');await page.evaluate(()=>{document.getElementById('library-status').textContent='';});
+  }
+  page.once('dialog',dialog=>dialog.accept());const chooser=page.waitForEvent('filechooser');await act(b,'Reemplazar video');await (await chooser).setFiles(file);
+  await $('activity-retry').waitFor({state:'visible'});assert.equal((await editor(b)).mediaId,b);assert.equal((await draft(b)).captions[0].text,'Borrador B');await $('activity-close').click();
+  assert.equal((await editor(b)).name,'Pendiente.mp4');
+  // Archived by another client, the draft also survives its restoration.
+  document=await editor(b);await json('/api/library/'+b,{...post({state:'archived',revision:document.revision,generation:document.generation}),method:'PATCH'});
+  await page.reload();await page.locator('[data-filter="archived"]').click();await act(b,'Restaurar');await cardOf(page,b).waitFor({state:'detached'});
+  assert.equal((await draft(b)).captions[0].text,'Borrador B');await allowPut();
+  await page.locator('[data-filter="active"]').click();
+
+  // A failed opening keeps the conflicting draft for the next attempt.
+  await page.route('**/api/session',route=>route.request().method()==='POST'?route.fulfill({status:500,json:{error:'Fallo al abrir.'}}):route.continue());
+  await act(b,'Abrir');await page.waitForFunction(()=>document.getElementById('library-status').textContent==='Fallo al abrir.');
+  assert.equal((await draft(b)).captions[0].text,'Borrador B');await page.unroute('**/api/session');
+  await openCard(page,b);assert.equal(await text().inputValue(),'Disco B');await $('undo').click();assert.equal(await text().inputValue(),'Borrador B');
+  assert.equal(await page.evaluate(id=>Object.keys(localStorage).filter(key=>key.startsWith('subtexto-conflict-v2:'+id)).length,b),1);
+  await enterProjects(page);assert.equal((await editor(b)).captions[0].text,'Borrador B');
+  assert.deepEqual(errors,[]);
+  console.log('PASS: los borradores pendientes sobreviven a las acciones de la lista y a una apertura fallida');
+}
+
 async function main(){
   await startServer();
   const file=path.join(output,'fixture.mp4');
@@ -318,7 +422,7 @@ async function main(){
   assert.equal(await page.getByLabel('Texto del subtítulo 1',{exact:true}).inputValue(),'Solo B');
   assert.equal((await json('/api/projects/'+b+'/editor')).captions[0].text,'Solo B');
   console.log('PASS: una transcripción tardía se guarda en A mientras B permanece abierto e intacto');
-  await page.close();await views(file);
+  await page.close();await views(file);await dataSafety(file);
   console.log('Resultados: '+output);
 }
 main().catch(async error=>{await captureFailure(browser,output,error);console.error(error.stack);process.exitCode=1;}).finally(async()=>{if(browser)await browser.close();await stopServer();});

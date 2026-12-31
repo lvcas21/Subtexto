@@ -152,6 +152,7 @@ const saver = new ProjectSaver({
   }),
   cache: cacheDraft,
   status: (id, status, error) => {
+    if (status === 'saved' && appliedResults.delete(id)) forgetTranscription(id);
     if (state.project?.projectId !== id) return;
     renderSaveStatus(error?.status === 409 ? 'conflict' : status);
     if (error) notify(error.message, true);
@@ -284,12 +285,13 @@ function serialize(task) {
 // The only way out of what is being edited: finish the edit, pause, save and wait for the disk.
 async function settle() {
   const editing = () => document.activeElement?.matches('input,textarea,select') && document.activeElement.closest('#workspace,.project-top');
+  // While the disk answers, the editor is still in use: another edit or playback starts over.
   do {
     if (editing()) document.activeElement.blur();
     // Every edit is already queued; only the playback position may be missing.
     if (!video.paused) { video.pause(); save(); }
     await saver.flush();
-  } while (editing());
+  } while (editing() || !video.paused);
 }
 const transition = enter => serialize(async () => { await settle(); return enter(); });
 
@@ -342,17 +344,31 @@ function closeProject() {
   renderEditor();
 }
 
+// Whether the editor still holds exactly what this document has on disk. Its revision may
+// only move forward from here: otherwise the next save would hide changes of another client.
+function holds(document) {
+  return !state.outdated && state.project?.id === document.mediaId
+    && saver.revisions.get(document.projectId) === document.revision && saver.generations.get(document.projectId) === (document.generation ?? 0);
+}
+
 // Opens a project from any view. Must run inside a transition.
 async function enterProject(id, options) {
-  const {document, draft} = await recoverDocument(id, {opening:true, ...options});
+  const {document, draft, kind, message} = await recoverDocument(id, {opening:true, ...options});
   if (document.archived || document.deleted) throw Object.assign(new Error('Restaura este proyecto desde Proyectos para abrirlo.'), {unavailable:true});
   // Coming back to the same project keeps its undo history.
-  const loaded = !draft && !state.outdated && state.project?.id === document.mediaId
-    && saver.revisions.get(document.projectId) === document.revision && saver.generations.get(document.projectId) === (document.generation ?? 0);
-  if (!loaded) await loadProject(await json('/api/projects/' + encodeURIComponent(document.mediaId)), {document});
-  if (draft?.mediaId === document.mediaId) {
-    history.past.push(structuredClone({captions:draft.captions, style:normalizeStyle(draft.style)}));
+  if (draft || !holds(document)) {
+    await loadProject(await json('/api/projects/' + encodeURIComponent(document.mediaId)), {document, ready:() => {
+      // Until here the draft is still the stored one, so a failed opening can be repeated.
+      if (draft && !store('subtexto-' + kind + '-v2:' + document.projectId + ':' + Date.now(), draft) && draft.mediaId !== document.mediaId) {
+        throw new Error('No se pudo conservar una copia del borrador. Libera espacio e inténtalo de nuevo.');
+      }
+    }});
+  }
+  if (draft) {
+    const undoable = draft.mediaId === document.mediaId;
+    if (undoable) history.past.push({captions:structuredClone(draft.captions ?? []).map(caption => ({...caption, id:caption.id || newId()})), style:normalizeStyle(draft.style)});
     renderButtons();
+    notify(message + (undoable ? ' Con Deshacer recuperas tu borrador.' : ' Se conserva una copia de tu borrador en este equipo.'), true);
   }
   showView('editor');
   offerTranscription();
@@ -373,6 +389,7 @@ async function loadDiskVersion() {
     await saver.flush().catch(() => {});
     const draft = saver.discard(id);
     if (!draft) return;
+    appliedResults.delete(id); // Not saved: it will be offered again.
     // Nothing else may be edited or saved until the version on disk is open.
     state.replacing = id;
     renderButtons();
@@ -392,10 +409,11 @@ async function loadDiskVersion() {
   });
 }
 
-async function loadProject(project, {document = null, changes = null} = {}) {
+async function loadProject(project, {document = null, changes = null, ready = () => {}} = {}) {
   document ??= await json(editorUrl(project.id));
   if (document.archived || document.deleted) throw new Error('Restaura este proyecto desde Proyectos para abrirlo.');
   await post('/api/session', {id:project.id});
+  ready();
   saver.register(document);
   const stored = changes ?? (document.mediaId === project.id ? document : null);
   video.pause();
@@ -451,15 +469,26 @@ async function loadProject(project, {document = null, changes = null} = {}) {
 const unsavedResults = new Map(); // By project, when the browser cannot store them.
 const resultKey = projectId => 'subtexto-transcription-result:' + projectId;
 function keepTranscription(logicalId, result) {
-  if (!store(resultKey(logicalId), result)) unsavedResults.set(logicalId, result);
+  appliedResults.delete(logicalId);
+  if (store(resultKey(logicalId), result)) unsavedResults.delete(logicalId);
+  else unsavedResults.set(logicalId, result);
 }
+function forgetTranscription(logicalId) {
+  unsavedResults.delete(logicalId);
+  localStorage.removeItem(resultKey(logicalId));
+}
+// Applied results stay stored until the disk confirms them.
+const appliedResults = new Set();
 function offerTranscription() {
   const id = state.project.projectId;
   try {
     const pending = unsavedResults.get(id) ?? readStored(resultKey(id));
-    if (pending?.projectId === state.project.id && window.confirm('Hay una transcripción terminada de este proyecto. ¿Aplicarla a los subtítulos actuales?')) {
+    if (pending?.projectId !== state.project.id) return;
+    // Already there, but the confirmation of the disk was missed.
+    if (sameCaptions(pending.captions, state.captions)) { forgetTranscription(id); return; }
+    if (window.confirm('Hay una transcripción terminada de este proyecto. ¿Reemplazar los subtítulos actuales? Podrás recuperarlos con Deshacer.')) {
       record(); state.captions = pending.captions; state.selected = state.captions[0]?.id ?? null;
-      renderEditor(); save(); unsavedResults.delete(id); localStorage.removeItem(resultKey(id));
+      renderEditor(); appliedResults.add(id); save();
     }
   } catch (error) { notify('No se pudo recuperar la transcripción pendiente. ' + error.message,true); }
 }
@@ -1202,7 +1231,7 @@ async function importVideo(file, {target = null, imported = null, origin = null}
   try {
     await transition(() => {});
     if (!project) {
-      if (target) target.revision = (await json(editorUrl(target.projectId))).revision;
+      if (target) target.revision = (await serialize(() => prepareProject(target.projectId))).document.revision;
       if (operation.cancelled) throw new Error('La importación se canceló.');
       activity.update({stage:'Copiando el video…', progress:0});
       project = await upload(file, value => {
@@ -1329,24 +1358,35 @@ function renderTask() {
 
 async function deliverTranscription({projectId, logicalId, captions, originalCaptions, originalGeneration}) {
   if (view === 'editor' && state.project?.id === projectId) {
+    // A time still being typed counts as a correction too.
+    if (captionList.contains(document.activeElement)) document.activeElement.blur();
+    if (!sameCaptions(state.captions, originalCaptions)) {
+      keepTranscription(logicalId, {projectId, captions});
+      offerTranscription();
+      if (!appliedResults.has(logicalId)) notify('Se conservan tus cambios. El resultado de la transcripción está disponible al abrir el proyecto.');
+      return;
+    }
+    keepTranscription(logicalId, {projectId, captions});
     record();
     state.captions = captions;
     state.selected = captions[0].id;
     renderEditor();
     selectCaption(state.selected, true, true);
+    appliedResults.add(logicalId);
     save();
     notify('Subtítulos generados. Puedes corregir el texto y los tiempos.');
     return;
   }
   // Its project is not on screen: the result is saved only if nothing changed there.
   try {
-    const document = await json(editorUrl(projectId));
-    if (document.mediaId !== projectId || document.deleted || document.archived
+    const {document, pending} = await recoverDocument(projectId);
+    if (pending || document.mediaId !== projectId || document.deleted || document.archived
         || (document.generation ?? 0) !== originalGeneration || !sameCaptions(document.captions, originalCaptions)) throw new Error('El proyecto cambió.');
     const saved = await json(editorUrl(projectId), {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...document, captions, selected:captions[0].id})});
-    saver.register(saved);
     cacheSaved(saved);
-    if (state.project?.id === projectId) {
+    if (state.project?.projectId === logicalId && !holds(document)) closeProject();
+    else if (state.project?.projectId === logicalId) {
+      saver.register(saved);
       record();
       state.captions = captions;
       state.selected = captions[0].id;
@@ -1739,18 +1779,20 @@ setupFontPicker({
 
 library = setupLibrary({
   request:json, serialize, icon,
-  prepare:async id => (await recoverDocument(id)).document,
+  prepare:prepareProject,
   open:openProject,
   openExample:() => openProject('demo'),
   importNew:origin => chooseVideo(null, origin),
   importInto:(row, mode, origin) => chooseVideo({projectId:row.projectId, mode}, origin),
-  changed:document => {
-    cacheSaved(document);
+  changed:(document, {document:base, pending}) => {
+    // The draft of an archived project waits for its restoration.
+    if (!pending) cacheSaved(document);
     const closed = document.archived || document.deleted;
     if (closed && lastProject?.projectId === document.projectId) lastProject = null;
     else if (lastProject?.projectId === document.projectId) remember(document);
     if (state.project?.projectId !== document.projectId) return;
-    if (closed) { closeProject(); return; }
+    // Another client saved meanwhile: opening it again loads the whole document.
+    if (closed || !holds(base)) { closeProject(); return; }
     // Only the name and the revision change: the undo history remains.
     saver.register(document);
     state.name = document.name;
@@ -1783,7 +1825,7 @@ function cacheSaved(document) {
   const data = {...document, id:document.mediaId, storageVersion:2, dirty:false};
   store(draftKey(document.projectId), data);
   const active = readStored(stateKey);
-  if (active && (active.projectId ?? active.id) === document.projectId) store(stateKey, data);
+  if (active?.storageVersion && active.projectId === document.projectId) store(stateKey, data);
 }
 
 const putEditor = (id, body) => json(editorUrl(id), {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
@@ -1811,47 +1853,50 @@ async function migrateLegacy(draft) {
   return document;
 }
 
-// Brings to the disk what only the browser kept after an interruption. Opening a project
-// also resolves conflicts: the disk wins and the draft is returned, already copied apart.
+// Before changing a project from the list. Its draft can only be resolved by opening it.
+async function prepareProject(id) {
+  const prepared = await recoverDocument(id);
+  const {document, pending} = prepared;
+  if (pending && !document.archived && !document.deleted) {
+    throw new Error('«' + document.name + '» tiene cambios recuperados sin guardar. Ábrelo para resolverlos antes de continuar.');
+  }
+  return prepared;
+}
+
+// Brings to the disk what only the browser kept after an interruption. What cannot be saved
+// is returned untouched: as pending, or, when opening, as the draft to keep apart.
 async function recoverDocument(id, {opening = false, conflict = null} = {}) {
   let document = await json(editorUrl(id));
   const legacy = legacyDraft(document);
   if (legacy && !document.archived && !document.deleted) {
     try { return {document:await migrateLegacy(legacy)}; }
     catch (error) {
-      if (opening && !(error.status && window.confirm('No se pudo recuperar el borrador anterior: ' + error.message + '\n¿Abrir la versión del disco? El borrador se conserva aparte.'))) throw error;
-      return {document};
+      if (!opening) return {document, pending:true};
+      if (!error.status || !window.confirm('No se pudo recuperar el borrador anterior: ' + error.message + '\n¿Abrir la versión del disco? El borrador se conserva aparte.')) throw error;
+      return {document, draft:{...legacy, mediaId:legacy.id}, kind:'recovery', message:'Se abrió la versión del disco.'};
     }
   }
   const active = readStored(stateKey);
   const draft = conflict ?? readStored(draftKey(document.projectId)) ?? (active?.projectId === document.projectId ? active : null);
   if (draft?.storageVersion !== 2 || draft.projectId !== document.projectId) return {document};
-  const apart = (kind, message) => {
-    if (!store('subtexto-' + kind + '-v2:' + document.projectId + ':' + Date.now(), draft) && draft.mediaId !== document.mediaId) {
-      throw new Error('No se pudo conservar una copia del borrador. Libera espacio e inténtalo de nuevo.');
-    }
-    cacheSaved(document);
-    notify(message + (draft.mediaId === document.mediaId ? ' Con Deshacer recuperas tu borrador.' : ' Se conserva una copia de tu borrador en este equipo.'), true);
-    return {document, draft};
-  };
-  if (conflict) return document.archived || document.deleted ? {document} : apart('conflict', 'Se cargó la versión del disco.');
-  if ((draft.generation ?? 0) !== (document.generation ?? 0)) {
-    return opening ? apart('recovery', 'Se recuperó un respaldo del disco.') : {document};
-  }
-  if (!draft.dirty || document.archived || document.deleted) return {document};
+  const apart = (kind, message) => opening ? {document, draft, kind, message} : {document, pending:true};
+  const closed = document.archived || document.deleted;
+  if (conflict) return closed ? {document, pending:true} : apart('conflict', 'Se cargó la versión del disco.');
+  const restored = (draft.generation ?? 0) !== (document.generation ?? 0);
   const own = draft.writerId && draft.writerId === document.writerId;
-  if (own && document.sequence >= draft.sequence) return {document};
-  if (draft.revision !== document.revision && !own) {
-    return opening ? apart('conflict', 'Se abrió el guardado más reciente del disco.') : {document};
-  }
+  if (!restored && (!draft.dirty || (own && document.sequence >= draft.sequence))) return {document};
+  if (closed) return {document, pending:true};
+  if (restored) return apart('recovery', 'Se recuperó un respaldo del disco.');
+  if (draft.revision !== document.revision && !own) return apart('conflict', 'Se abrió el guardado más reciente del disco.');
   try {
     document = await putEditor(document.projectId, {...draft, revision:document.revision});
   } catch (error) {
-    if (!opening) return {document};
+    if (!opening) return {document, pending:true};
     // The write may have reached the disk even if its answer did not arrive.
     const latest = await json(editorUrl(id));
     if (!draft.writerId || latest.writerId !== draft.writerId || latest.sequence < draft.sequence) {
       if (!error.status || !window.confirm('No se pudo guardar el borrador recuperado: ' + error.message + '\n¿Abrir la última versión del disco? El borrador se conservará aparte.')) throw error;
+      document = latest;
       return apart('recovery', 'Se abrió la última versión del disco.');
     }
     document = latest;

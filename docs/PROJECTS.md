@@ -32,6 +32,9 @@ la relación original. La restauración selecciona de nuevo los medios anteriore
 - Al iniciar se recuperan los borradores interrumpidos de todos los proyectos, y de
   nuevo al abrir cada uno. Si el disco rechaza un borrador, se pide confirmación antes
   de abrir la versión guardada y se conserva una copia en subtexto-recovery-v2.
+- Mientras un borrador recuperado no pueda guardarse, el proyecto no se puede renombrar,
+  duplicar, archivar, enviar a la papelera ni cambiar de video desde la lista: primero
+  hay que abrirlo. Una apertura fallida deja el borrador donde estaba.
 - Una importación en curso marca su carpeta con import.partial hasta quedar guardada.
   Al iniciar se eliminan solo las carpetas con esa marca y sin project.json, que
   corresponden a importaciones interrumpidas al cerrar la aplicación.
@@ -119,7 +122,9 @@ La importación admite projectId, revision y mode para reemplazar o revincular m
 Puede abrirse otro proyecto durante una transcripción. El resultado se guarda en
 su proyecto de origen si sus subtítulos y video siguen siendo los mismos. Ante un
 cambio o un guardado fallido, se conserva un resultado pendiente en el navegador y se ofrece aplicarlo
-al reabrir. Los cortes y exportaciones mantienen sus diálogos de progreso hasta
+al reabrir. Con el proyecto en pantalla, las correcciones hechas mientras tanto también
+se conservan y se pregunta antes de reemplazarlas. El resultado se olvida solo cuando
+el disco confirma su guardado. Los cortes y exportaciones mantienen sus diálogos de progreso hasta
 terminar; sus operaciones incompatibles se bloquean sobre el mismo proyecto.
 
 ## Ventana de subtítulos (T1)
