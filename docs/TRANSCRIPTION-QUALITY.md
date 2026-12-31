@@ -114,7 +114,7 @@ memoria reservada llegó a 931 MB en estas muestras.
 | Muestra | WER | CER | Sust. / omis. / inserc. | Palabras de la referencia | Tiempo | Pico de RAM |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | MLS, lector A, 9 min 56 s | 3,3 % | 1,0 % | 36 / 3 / 0 | 1187 | 76,6 s | 1,37 GB |
-| MLS, lector B, 4 min 1 s | 8,4 % | 3,8 % | 39 / 13 / 4 | 663 | 37,9 s | 1,38 GB |
+| MLS, lector B, 4 min 1 s | 8,1 % | 3,7 % | 37 / 13 / 4 | 663 | 37,9 s | 1,38 GB |
 | MLS, lector C, 4 min 26 s | 4,5 % | 1,5 % | 21 / 3 / 1 | 555 | 35,8 s | 1,37 GB |
 | Voz sintética, 1 min 50 s | 1,0 % | 0,8 % | 1 / 2 / 0 | 305 | 14,7 s | 1,38 GB |
 | Las dos muestras cortas, repetidas sin pausas, 4 min 8 s | 10,0 % | 3,5 % | 37 / 0 / 10 | 470 | 31,1 s | 1,37 GB |
@@ -131,8 +131,23 @@ frases completas y claras. Con las actuales, de hasta 20 segundos, no omitió ni
 inserciones no son repeticiones de las uniones: ya estaban antes de cambiarlas.
 
 Con el lector B el motor se saltó dos tramos de 13 y 16 segundos de voz clara. Repetir esas
-ventanas en dos mitades redujo las omisiones de 89 a 13 de 663 palabras, con una inserción y
-cuatro sustituciones más. Sigue siendo posible que falte algún fragmento.
+ventanas en dos mitades y rellenar con ellas los tramos vacíos redujo las omisiones de 89 a 13
+de 663 palabras, con una inserción y dos sustituciones más. Sigue siendo posible que falte algún fragmento.
+
+### Palabras en el borde de una ventana
+
+Una palabra que solo oyó la ventana que termina se descarta si está en su último medio segundo
+y la siguiente escribió otra cosa a menos de 0,3 s. Así puede perderse una palabra real: en
+«él vino», si la segunda ventana omite «él», solo queda «vino». Se probó a exigir que ambas se
+solaparan, con la misma salida del motor para las ocho muestras de esta página:
+
+| Regla | Errores con los cortes normales | Errores con cortes de 9 a 15 s |
+| --- | ---: | ---: |
+| Actual | 176 | 173 |
+| Exigir solape | 180 | 182 |
+
+Las palabras inventadas no se distinguen de esa por su distancia al borde: algunas terminaban a
+0,38 y 0,44 s de él, más lejos que «él» (0,36 s). Se conserva la regla actual.
 
 ### Texto espurio, silencio y voz breve
 
@@ -142,6 +157,9 @@ cuatro sustituciones más. Sigue siendo posible que falte algún fragmento.
 - De 12 fragmentos de 0,92 s cortados de la muestra MLS, el motor dejó 3 vacíos. Es un límite
   suyo: ocurre con el mismo audio fuera de Subtexto. Al repetirlos con silencio alrededor, los
   tres dieron texto, aunque no siempre exacto («La Suprema Superior.»).
+- No se repite un fragmento en el que suena menos de una cuarta parte. De otros 180 de 0,92 s
+  cortados de los tres lectores, ocurrió con tres vacíos, dos de ellos casi en silencio. El
+  tercero, con 9 de 46 bloques sonoros, dio «Первое» al repetirlo.
 - Un fragmento de un segundo con «mansedumbre» dio «Hombre.», y otro de medio segundo con
   «Tú has» dio «Twas». Con una o dos palabras aisladas el motor puede equivocarse de palabra
   y de idioma.
@@ -152,8 +170,9 @@ Límites de estos datos:
   exactitud general ni cubren conversaciones, acentos o ruido.
 - Hay una ejecución por muestra y el equipo estaba en uso.
 - El motor mide en pasos de 80 ms y adelanta las últimas palabras de cada ventana. En la zona
-  común, la misma palabra llegó a variar 0,54 s; de esas palabras se usan los tiempos de la
-  ventana siguiente. No hay una referencia por palabra con la que medir el error de los tiempos.
+  común, la misma palabra llegó a variar 0,54 s. De cada palabra común se usan los tiempos de
+  la ventana que termina si su mitad queda antes del corte, y los de la siguiente si queda
+  después. No hay una referencia por palabra con la que medir el error de los tiempos.
 - Las cifras expresadas con palabras («veinte») pueden aparecer con números («20») y cuentan
   como error.
 

@@ -179,15 +179,22 @@ cargar el modelo cuesta unos dos segundos.
 
 **Uniones.** Dos ventanas vecinas oyen los mismos dos segundos. Las palabras se emparejan por
 texto y orden, aunque sus tiempos difieran hasta 0,6 s, y las comunes se conservan una vez.
+Dos palabras iguales que no se solapan son la misma solo si también es común la anterior o la
+siguiente y el desfase entre ventanas no disminuye de una a otra: el motor adelanta cada vez
+más las últimas palabras de una ventana. En otro caso son una repetición real y quedan las dos.
 También se conservan las que solo reconoció una ventana. Si escribieron algo distinto en el
 mismo instante, decide el corte. En los bordes el motor inventa palabras con el trozo que
-oye: se descartan cuando la otra ventana, que oyó el tramo completo, escribió algo distinto.
+oye: se descartan cuando la otra ventana, que oyó el tramo completo, escribió algo distinto a
+menos de 0,3 s. Por eso puede perderse una palabra real junto al borde si la otra ventana la
+omitió; el motivo está en [TRANSCRIPTION-QUALITY.md](TRANSCRIPTION-QUALITY.md).
 
 **Segundo intento.** A veces el motor se salta casi una ventana entera. Si quedan al menos
-3 segundos con voz y sin palabras, la ventana se repite dividida en dos mitades. Un audio
-corto que queda sin texto se repite con un segundo de silencio a cada lado. Se conserva el
-resultado con más palabras. Un ruido constante no se repite, porque el motor inventaría
-palabras.
+3 segundos seguidos sin palabras, o la ventana entera, y suena al menos una cuarta parte de
+ese tramo, la ventana se repite: dividida en dos mitades o, si dura menos de 8 segundos, con
+un segundo de silencio a cada lado. Suena lo que supera una décima parte del máximo de la
+ventana. El segundo intento solo rellena esos tramos: todo lo que reconoció el primero se
+conserva. Un audio corto en el que casi todo es silencio no se repite, y un ruido constante de
+8 segundos o más tampoco, porque el motor inventaría palabras.
 
 **Palabras.** Un espacio inicia una palabra, y la puntuación se une a la anterior sin
 alargar su tiempo. Se descartan las marcas del modelo, como `<unk>`. Los
