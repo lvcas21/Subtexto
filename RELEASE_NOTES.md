@@ -1,5 +1,10 @@
 # Próxima versión
 
+- Elige el modelo de transcripción de cada proyecto: Whisper Base, incluido; Parakeet, más
+  rápido; o Whisper Large v3 Turbo, de mayor capacidad y muy lento en la mayoría de los equipos.
+- Parakeet y Turbo se descargan desde el editor, sin cuenta, y después funcionan sin
+  conexión. Se puede cancelar la descarga, reintentarla y retirar el modelo.
+- Los proyectos existentes siguen con Whisper Base y sus subtítulos no cambian.
 - El MP4 muestra los subtítulos con el mismo tamaño, posición, interlineado, saltos de
   línea y margen del fondo que la vista previa, con todas las fuentes.
 - **Proyectos existentes:** al volver a exportarlos, el texto saldrá con el tamaño que

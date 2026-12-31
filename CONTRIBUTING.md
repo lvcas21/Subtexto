@@ -37,6 +37,7 @@ npx playwright install chrome. Playwright está fijado en package-lock.json.
 - npm run test:ui
 - npm run test:silence
 - npm run test:progress
+- npm run test:models
 
 Las pruebas de navegador usan Chrome y FFmpeg/FFprobe del runtime configurado o del
 PATH. En Linux, instalar FFmpeg desde los paquetes de la distribución. Los scripts

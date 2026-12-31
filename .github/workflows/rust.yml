@@ -117,6 +117,8 @@ jobs:
         run: node scripts/test-projects.cjs
       - name: Test import progress, cancellation and retries
         run: node scripts/test-progress.cjs
+      - name: Test the speech model selector
+        run: node scripts/test-models.cjs
       - name: Test update interface and save-safe installation
         run: node scripts/test-updates.cjs
       - name: Upload failure evidence

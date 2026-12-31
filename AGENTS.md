@@ -36,6 +36,7 @@ Usar los scripts de Node: localizan el Rust incluido en `.tools`, que no está e
 | Silencios | `npm run test:silence` |
 | Importación, progreso o errores | `npm run test:progress` |
 | Proyectos o guardado | `npm run test:projects` |
+| Selector de modelo | `npm run test:models` |
 | Actualizaciones | `npm run test:updates` |
 | Transcripción o medios | `npm run test:media` (no se ejecuta en CI) |
 

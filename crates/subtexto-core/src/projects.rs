@@ -306,6 +306,19 @@ impl Store {
         value["captions"] = json!(normalized);
         value["style"] = json!({"preset":style.preset,"size":style.size,"font":font,"mode":style.mode,"highlight":style.highlight,"x":style.x,"y":style.y,"position":"custom"});
         value["language"] = json!(language);
+        // Optional and kept as it comes, also if it is of a later version. Version 1.5.0 does
+        // not send it, and the stored one stays; null leaves the project without a model.
+        match body.get("model") {
+            Some(Value::Null) => {
+                if let Some(fields) = value.as_object_mut() {
+                    fields.remove("model");
+                }
+            }
+            Some(Value::String(model)) if !model.is_empty() && model.len() <= 128 => {
+                value["model"] = json!(model);
+            }
+            _ => {}
+        }
         value["current"] = json!(current);
         value["selected"] = body["selected"]
             .as_str()
@@ -525,6 +538,49 @@ mod tests {
                 font.family
             );
         }
+    }
+
+    #[tokio::test]
+    async fn the_model_is_optional_and_survives_clients_that_do_not_know_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4().to_string();
+        fixture(temp.path(), &id, None).await;
+        let store = Store::new(temp.path().into());
+        // A document of version 1.5.0 has no model, and saving it adds none.
+        let saved = store.save(&id, &draft(0, "Uno")).await.unwrap();
+        assert!(saved.get("model").is_none());
+        let mut chosen = draft(1, "Dos");
+        chosen["model"] = json!("parakeet");
+        let saved = store.save(&id, &chosen).await.unwrap();
+        assert_eq!(saved["model"], "parakeet");
+        assert_eq!(saved["language"], "en");
+        // Version 1.5.0 sends no model.
+        let saved = store.save(&id, &draft(2, "Tres")).await.unwrap();
+        assert_eq!(saved["model"], "parakeet");
+        // Neither archiving, restoring nor duplicating lose it.
+        for (revision, state) in [(3, "archived"), (4, "trash"), (5, "active")] {
+            let change = json!({"revision":revision,"state":state});
+            let changed = store.manage(&id, &change).await.unwrap();
+            assert_eq!(changed["model"], "parakeet", "{state}");
+        }
+        let folder = temp.path().join("projects").join(&id);
+        fs::write(folder.join("source.mp4"), "video").await.unwrap();
+        assert_eq!(store.duplicate(&id).await.unwrap()["model"], "parakeet");
+        // The one of a later version is kept as it is, and only null removes it.
+        for (revision, model, expected) in [
+            (6, json!("futuro"), json!("futuro")),
+            (7, json!(""), json!("futuro")),
+            (8, json!("x".repeat(129)), json!("futuro")),
+            (9, json!(7), json!("futuro")),
+        ] {
+            chosen["revision"] = json!(revision);
+            chosen["model"] = model;
+            assert_eq!(store.save(&id, &chosen).await.unwrap()["model"], expected);
+        }
+        chosen["revision"] = json!(10);
+        chosen["model"] = Value::Null;
+        let saved = store.save(&id, &chosen).await.unwrap();
+        assert!(saved.get("model").is_none());
     }
 
     #[tokio::test]

@@ -8,6 +8,7 @@
     "worktree": "node scripts/worktree.cjs",
     "test:updates": "node scripts/cargo.cjs build -p subtexto-core && node scripts/test-updates.cjs",
     "test:progress": "node scripts/cargo.cjs build -p subtexto-core && node scripts/test-progress.cjs",
+    "test:models": "node scripts/cargo.cjs build -p subtexto-core && node scripts/test-models.cjs",
     "test:projects": "node scripts/cargo.cjs build -p subtexto-core && node scripts/test-projects.cjs",
     "start": "node scripts/cargo.cjs run -p subtexto-core",
     "desktop": "node scripts/cargo.cjs run -p subtexto-desktop",

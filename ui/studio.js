@@ -6,6 +6,8 @@ import { fillCaption, applyCaptionStyle, withPreviewLines } from './caption-line
 import { setupFontPicker, DESIGNS } from './font-picker.js';
 import { setupUpdates } from './updates.js';
 import { setupActivity } from './activity.js';
+import { setupModelPicker } from './model-picker.js';
+import { knownModel, transcriptionRequest } from './transcription-model.js';
 
 const icons = {
   folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -66,7 +68,7 @@ const stateKey = 'subtexto-project-v1';
 const history = { past: [], future: [] };
 const state = {
   project: null, name: '', captions: [], style: { ...defaultStyle }, selected: null, updating:false,
-  current: 0, showCaptions: true, language: 'es', zoom: 1, importing: false, replacing: null, outdated: false, generating: null, exporting: null, silencing: null,
+  current: 0, showCaptions: true, language: 'es', model: undefined, zoom: 1, importing: false, replacing: null, outdated: false, generating: null, exporting: null, silencing: null,
 };
 const silence = { analysisId: null, plan: null, projectId: null };
 const transcriptionTasks = new Map();
@@ -120,7 +122,7 @@ function snapshot() {
 function editorSnapshot() {
   return {
     id: state.project.id, name: state.name, captions: state.captions, style: state.style,
-    language: state.language, current: state.current, selected: state.selected,
+    language: state.language, model: state.model ?? null, current: state.current, selected: state.selected,
     mediaId: state.project.id, projectId: state.project.projectId,
     storageVersion: 2,
   };
@@ -144,7 +146,7 @@ function unconfirmedDraft(data) {
   return draft?.dirty && !confirmed && (data.dirty || !sameContent(draft, data)) ? draft : null;
 }
 function sameContent(draft, saved) {
-  return draft.mediaId === saved.mediaId && draft.name === saved.name && draft.language === saved.language
+  return draft.mediaId === saved.mediaId && draft.name === saved.name && draft.language === saved.language && (draft.model ?? null) === (saved.model ?? null)
     && sameCaptions(draft.captions ?? [], saved.captions ?? [])
     && JSON.stringify(normalizeStyle(draft.style)) === JSON.stringify(normalizeStyle(saved.style));
 }
@@ -269,12 +271,20 @@ function record(previous = snapshot()) {
   renderButtons();
 }
 
+// Only the entry of a recovered draft has a `choice`: undoing an edit keeps the language and the model.
 function restoreHistory(from, to) {
   if (!from.length) return;
-  to.push(snapshot());
   const prior = from.pop();
+  const {choice} = prior;
+  to.push(choice ? {...snapshot(), choice:{language:state.language, model:state.model ?? null}} : snapshot());
   state.captions = prior.captions;
   state.style = prior.style;
+  if (choice) {
+    // As it was: a model of a later version, or none (null). A draft that never chose one has undefined.
+    state.language = $('language').value = choice.language ?? state.language;
+    if (choice.model !== undefined) state.model = choice.model;
+    models.refresh();
+  }
   if (!state.captions.some((item) => item.id === state.selected)) state.selected = null;
   renderEditor();
   save();
@@ -332,7 +342,7 @@ function showView(name) {
   if (!entered) return;
   window.scrollTo(0, 0);
   // Hidden views have no size: the timeline is drawn again when it is shown.
-  if (name === 'editor') { renderTimeline(); focusView(); }
+  if (name === 'editor') { renderTimeline(); focusView(); models.enter(); }
 }
 
 async function goProjects() {
@@ -396,7 +406,8 @@ async function enterProject(id, options) {
   }
   if (draft) {
     const undoable = draft.mediaId === document.mediaId;
-    if (undoable) history.past.push({captions:structuredClone(draft.captions ?? []).map(caption => ({...caption, id:caption.id || newId()})), style:normalizeStyle(draft.style)});
+    if (undoable) history.past.push({captions:structuredClone(draft.captions ?? []).map(caption => ({...caption, id:caption.id || newId()})), style:normalizeStyle(draft.style),
+      choice:{language:draft.language, model:draft.model ?? undefined}});
     renderButtons();
     notify(message + (!copied ? ' Con Deshacer recuperas tu borrador. No hay espacio para copiarlo aparte: se conserva el original y se ofrecerá de nuevo al abrir.' : undoable ? ' Con Deshacer recuperas tu borrador.' : ' Se conserva una copia de tu borrador en este equipo.'), true);
   }
@@ -458,6 +469,8 @@ async function loadProject(project, {document = null, changes = null, ready = ()
   state.captions = (stored?.captions || project.captions || []).map(({ id, start, end, text, words }) => ({ id: id || newId(), start, end, text, ...(words ? { words } : {}) }));
   state.style = normalizeStyle(stored?.style);
   state.language = stored?.language || 'es';
+  // As it was saved: a model of a later version is not replaced by Base just by editing here.
+  state.model = (stored ?? document).model;
   state.current = clamp(stored?.current ?? project.initialTime ?? 0, 0, duration());
   state.selected = stored?.selected ?? activeCaption(state.current)?.id ?? state.captions[0]?.id ?? null;
   state.zoom = 1;
@@ -465,6 +478,7 @@ async function loadProject(project, {document = null, changes = null, ready = ()
   history.past.length = 0;
   history.future.length = 0;
   $('language').value = state.language;
+  models.reset();
   $('toggle-captions').setAttribute('aria-pressed', 'true');
   $('media-stage').style.setProperty('--ratio', project.width / project.height);
   $('video-ratio').textContent = displayRatio(project.width, project.height);
@@ -1069,6 +1083,12 @@ $('project-name').addEventListener('change', (event) => {
 });
 $('project-name').addEventListener('keydown', (event) => { if (event.key === 'Enter') event.target.blur(); });
 $('language').addEventListener('change', (event) => { state.language = event.target.value; save(); });
+const models = setupModelPicker({
+  request:json, icon, notify,
+  active:() => view === 'editor',
+  getModel:() => state.model,
+  setModel:id => { state.model = id; save(); },
+});
 
 function patchStyle(patch) {
   if (Object.entries(patch).every(([key, value]) => state.style[key] === value)) return;
@@ -1420,14 +1440,23 @@ async function deliverTranscription({projectId, logicalId, captions, originalCap
   }
 }
 
+// What did not end with captions stays explained next to the button, or is said wherever the user is.
+function explainTranscription(projectId, logicalId, reason, elsewhere) {
+  transcriptionErrors.set(projectId, reason);
+  if (view !== 'editor' || state.project?.projectId !== logicalId) notify(elsewhere, true);
+  else if ($('style-tab').classList.contains('active')) notify(reason, true);
+}
+
 async function generate() {
   if (!state.project || state.generating || state.silencing) return;
   const projectId = state.project.id;
   const logicalId = state.project.projectId;
-  const language = state.language;
+  const model = knownModel(state.model);
+  const request = transcriptionRequest(model, state.language);
   const name = state.name;
   const originalCaptions = structuredClone(state.captions);
   const originalGeneration = saver.generations.get(logicalId);
+  let failed = false;
   const task = {id:null, label:'Preparando reconocimiento…', progress:null, cancelling:false};
   transcriptionTasks.set(logicalId, task);
   transcriptionErrors.delete(projectId);
@@ -1435,8 +1464,9 @@ async function generate() {
   renderButtons();
   try {
     await saver.flush();
-    const { id } = await post('/api/projects/' + projectId + '/transcribe', { language });
+    const { id } = await post('/api/projects/' + projectId + '/transcribe', request);
     task.id = id;
+    models.sync();
     renderTask();
     const job = await waitForJob(id, (update) => {
       task.progress = task.cancelling ? null : update.progress;
@@ -1446,24 +1476,39 @@ async function generate() {
     if (!job) {
       notify('Se canceló el reconocimiento.');
     } else if (!job.result.length) {
-      notify('No se encontró voz clara en el audio.', true);
+      explainTranscription(projectId, logicalId, 'No se encontró voz en el audio. Los subtítulos no cambiaron.',
+        'No se encontró voz en el audio de «' + name + '». Los subtítulos no cambiaron.');
     } else {
       const captions = job.result.map(caption => ({...caption, id:newId()}));
       // In turn with the navigation: the project may be opening or closing right now.
       await serialize(() => deliverTranscription({projectId, logicalId, captions, originalCaptions, originalGeneration}));
     }
   } catch (error) {
-    transcriptionErrors.set(projectId, 'No se pudieron generar los subtítulos. ' + error.message);
-    if (view !== 'editor' || state.project?.projectId !== logicalId) notify('No se pudieron generar los subtítulos de «' + name + '». ' + error.message, true);
-    else if ($('style-tab').classList.contains('active')) notify(transcriptionErrors.get(projectId), true);
+    failed = true;
+    explainTranscription(projectId, logicalId, 'No se pudieron generar los subtítulos. ' + error.message,
+      'No se pudieron generar los subtítulos de «' + name + '». ' + error.message);
   } finally {
     transcriptionTasks.delete(logicalId);
     renderTask();
     renderButtons();
+    models.sync();
   }
+  // The model may have been removed or found damaged: Base or another download solve it.
+  if (failed && model !== 'base' && choosing(projectId, model) && !await models.check(model) && choosing(projectId, model)
+      && !document.activeElement.matches('input,textarea,select')) models.reveal();
 }
 
-$('generate').addEventListener('click', () => {
+// Whether the editor still shows what a question about its model was asked for.
+const choosing = (projectId, model) => view === 'editor' && state.project?.id === projectId && knownModel(state.model) === model
+  && !state.generating && !document.querySelector('dialog[open]');
+
+$('generate').addEventListener('click', async () => {
+  const projectId = state.project.id, model = knownModel(state.model);
+  if (model !== 'base') {
+    const usable = await models.check(model);
+    if (!choosing(projectId, model) || $('generate').disabled) return;
+    if (!usable) { models.reveal(); return; }
+  }
   if (state.captions.length) $('confirm-dialog').showModal();
   else generate();
 });
@@ -1587,7 +1632,7 @@ $('silence-apply').addEventListener('click', async () => {
   if (state.silencing || !silence.analysisId || silence.projectId !== state.project?.id || !silence.plan?.removed.length || !silence.plan?.kept.length) return;
   silencePreview.pause();
   const projectId = state.project.id;
-  const style = structuredClone(state.style), language = state.language;
+  const style = structuredClone(state.style), {language, model} = state;
   state.silencing = true;
   $('silence-status').textContent = 'Preparando los cortes…';
   updateProgress($('silence-bar'), null);
@@ -1601,7 +1646,7 @@ $('silence-apply').addEventListener('click', async () => {
     if (job) {
       const project = job.result;
       $('silence-dialog').close();
-      await transition(() => loadProject(project, {changes:{ captions: project.captions, name: project.name.replace(/\.mp4$/i, ''), style, language, current: 0 }}));
+      await transition(() => loadProject(project, {changes:{ captions: project.captions, name: project.name.replace(/\.mp4$/i, ''), style, language, model, current: 0 }}));
       setTab(false);
       notify('Silencios eliminados. El video y los subtítulos ya están sincronizados.');
     } else $('silence-summary').textContent = 'Corte cancelado. Se conserva la versión anterior.';
@@ -1644,7 +1689,7 @@ $('silence-preview-skip').addEventListener('change', syncSilencePreview);
 
 async function restoreOriginal() {
   if (state.importing || state.silencing || state.generating || state.exporting || !state.project?.original) return;
-  const original = state.project.original, style = state.style, language = state.language;
+  const original = state.project.original, {style, language, model} = state;
   const cutId = state.project.id;
   const focused = document.activeElement === $('restore-cut');
   let restoreFocus = false;
@@ -1652,7 +1697,7 @@ async function restoreOriginal() {
   activity.start({title:original.name, stage:'Restaurando el video original…', focused});
   try {
     const project = await json('/api/projects/' + encodeURIComponent(original.id));
-    await transition(() => loadProject(project, {changes:{ name: original.name, captions: original.captions, style, language, current: 0 }}));
+    await transition(() => loadProject(project, {changes:{ name: original.name, captions: original.captions, style, language, model, current: 0 }}));
     setTab(false);
     restoreFocus = activity.finish();
     notify('Se restauraron el video y los subtítulos anteriores al corte.');
