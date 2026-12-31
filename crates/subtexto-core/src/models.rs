@@ -490,8 +490,6 @@ impl State {
     }
 }
 
-/// #37 adds its engine.
-pub const NOT_USABLE: &str = "Parakeet todavía no se puede usar para transcribir.";
 const IN_USE: &str = "Este modelo se está usando. Espera a que termine la transcripción.";
 const UPDATING: &str = "Se está instalando una actualización de Subtexto.";
 const OTHER_PROCESS: &str = "Otra ventana de Subtexto está usando o instalando este modelo.";

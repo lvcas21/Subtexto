@@ -90,6 +90,92 @@ hace antes de un espacio. Subtexto completa esas letras y conserva sus tiempos; 
 frase termina en mitad de una letra, la une con la siguiente. No se observó en las
 muestras de esta página. Cualquier otro byte no válido se trata como un archivo dañado.
 
+## Parakeet desde Subtexto
+
+Medición de la [tarea #37](https://github.com/lvcas21/Subtexto/issues/37), del 31 de
+diciembre de 2026, en el mismo equipo y también mediante la API. Se usó el motor MT 2.0.4 que
+se descarga, con cuatro hilos e idioma automático. Los datos de Base y Turbo son los de la
+tabla anterior.
+
+| Muestra | Modelo | WER | CER | Sust. / omis. / inserc. | Palabras con tiempos | Tiempo | Pico de RAM |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Demo FLEURS, 17,0 s | Base | 20,0 % | 4,8 % | – | 32 de 32 | 22,2 s | 227 MB |
+| Demo FLEURS, 17,0 s | Turbo | 10,0 % | 3,7 % | – | 31 de 31 | 185,8 s | 852 MB |
+| Demo FLEURS, 17,0 s | Parakeet | 6,7 % | 1,6 % | 1 / 0 / 1 | 31 de 31 | 3,7 s | 916 MB |
+| MLS español, 10,5 s | Base | 15,0 % | 1,9 % | – | 21 de 21 | 24,4 s | 223 MB |
+| MLS español, 10,5 s | Turbo | 5,0 % | 1,0 % | – | 20 de 20 | 181,8 s | 828 MB |
+| MLS español, 10,5 s | Parakeet | 10,0 % | 1,9 % | 2 / 0 / 0 | 20 de 20 | 3,3 s | 852 MB |
+
+El tiempo no incluye la comprobación del modelo en el primer uso de cada ejecución. La
+memoria reservada llegó a 931 MB en estas muestras.
+
+### Videos largos
+
+| Muestra | WER | CER | Sust. / omis. / inserc. | Palabras de la referencia | Tiempo | Pico de RAM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| MLS, lector A, 9 min 56 s | 3,3 % | 1,0 % | 36 / 3 / 0 | 1187 | 76,6 s | 1,37 GB |
+| MLS, lector B, 4 min 1 s | 8,1 % | 3,7 % | 37 / 13 / 4 | 663 | 37,9 s | 1,38 GB |
+| MLS, lector C, 4 min 26 s | 4,5 % | 1,5 % | 21 / 3 / 1 | 555 | 35,8 s | 1,37 GB |
+| Voz sintética, 1 min 50 s | 1,0 % | 0,8 % | 1 / 2 / 0 | 305 | 14,7 s | 1,38 GB |
+| Las dos muestras cortas, repetidas sin pausas, 4 min 8 s | 10,0 % | 3,5 % | 37 / 0 / 10 | 470 | 31,1 s | 1,37 GB |
+| La muestra MLS corta, repetida cuatro veces, 42 s | 5,0 % | 1,0 % | 4 / 0 / 0 | 80 | 5,8 s | 1,38 GB |
+
+Los lectores son las filas 0 a 39, 900 a 915 y 1900 a 1915 de `spanish/test` de Multilingual
+LibriSpeech, unidas en orden y sin fragmentos repetidos. La voz sintética es un texto propio
+leído por la voz Helena de Windows. La memoria reservada llegó a 1,78 GB y no depende de la
+duración. Todas las palabras recibieron tiempos, en orden y dentro del video.
+
+La muestra de 4 min 8 s es un caso extremo que alterna dos voces, y sirvió para elegir las
+ventanas. Con ventanas de hasta 60 segundos el motor omitió 102 de las 470 palabras, incluidas
+frases completas y claras. Con las actuales, de hasta 20 segundos, no omitió ninguna. Las 10
+inserciones no son repeticiones de las uniones: ya estaban antes de cambiarlas.
+
+Con el lector B el motor se saltó dos tramos de 13 y 16 segundos de voz clara. Repetir esas
+ventanas en dos mitades y rellenar con ellas los tramos vacíos redujo las omisiones de 89 a 13
+de 663 palabras, con una inserción y dos sustituciones más. Sigue siendo posible que falte algún fragmento.
+
+### Palabras en el borde de una ventana
+
+Una palabra que solo oyó la ventana que termina se descarta si está en su último medio segundo
+y la siguiente escribió otra cosa a menos de 0,3 s. Así puede perderse una palabra real: en
+«él vino», si la segunda ventana omite «él», solo queda «vino». Se probó a exigir que ambas se
+solaparan, con la misma salida del motor para las ocho muestras de esta página:
+
+| Regla | Errores con los cortes normales | Errores con cortes de 9 a 15 s |
+| --- | ---: | ---: |
+| Actual | 176 | 173 |
+| Exigir solape | 180 | 182 |
+
+Las palabras inventadas no se distinguen de esa por su distancia al borde: algunas terminaban a
+0,38 y 0,44 s de él, más lejos que «él» (0,36 s). Se conserva la regla actual.
+
+### Texto espurio, silencio y voz breve
+
+- Veinte segundos de silencio absoluto, un tono, sonidos modulados y 12 grabaciones de ruido
+  blanco, rosa y marrón dieron un resultado vacío, igual que un video de un minuto con ruido.
+  No se probó con música real ni con voces de fondo.
+- De 12 fragmentos de 0,92 s cortados de la muestra MLS, el motor dejó 3 vacíos. Es un límite
+  suyo: ocurre con el mismo audio fuera de Subtexto. Al repetirlos con silencio alrededor, los
+  tres dieron texto, aunque no siempre exacto («La Suprema Superior.»).
+- No se repite un fragmento en el que suena menos de una cuarta parte. De otros 180 de 0,92 s
+  cortados de los tres lectores, ocurrió con tres vacíos, dos de ellos casi en silencio. El
+  tercero, con 9 de 46 bloques sonoros, dio «Первое» al repetirlo.
+- Un fragmento de un segundo con «mansedumbre» dio «Hombre.», y otro de medio segundo con
+  «Tú has» dio «Twas». Con una o dos palabras aisladas el motor puede equivocarse de palabra
+  y de idioma.
+
+Límites de estos datos:
+
+- Son pocas muestras de habla leída, con 30 y 20 palabras en las cortas. No demuestran una
+  exactitud general ni cubren conversaciones, acentos o ruido.
+- Hay una ejecución por muestra y el equipo estaba en uso.
+- El motor mide en pasos de 80 ms y adelanta las últimas palabras de cada ventana. En la zona
+  común, la misma palabra llegó a variar 0,54 s. De cada palabra común se usan los tiempos de
+  la ventana que termina si su mitad queda antes del corte, y los de la siguiente si queda
+  después. No hay una referencia por palabra con la que medir el error de los tiempos.
+- Las cifras expresadas con palabras («veinte») pueden aparecer con números («20») y cuentan
+  como error.
+
 ## Repetir la medición
 
 En Windows, desde la raíz del repositorio y con el runtime instalado:

@@ -134,13 +134,26 @@ impl Runtime {
         cwd: Option<&Path>,
         control: Option<&Control>,
     ) -> Result<Vec<u8>> {
+        self.execute(&self.executable(name), name, args, cwd, control)
+            .await
+    }
+
+    /// Runs a program that errors call `name`.
+    pub(crate) async fn execute(
+        &self,
+        program: &Path,
+        name: &str,
+        args: &[String],
+        cwd: Option<&Path>,
+        control: Option<&Control>,
+    ) -> Result<Vec<u8>> {
         let cancel = control
             .map(|c| c.cancel.clone())
             .unwrap_or_else(|| self.shutdown.clone());
         if cancel.is_cancelled() {
             bail!("El proceso se canceló.")
         }
-        let mut command = Command::new(self.executable(name));
+        let mut command = Command::new(program);
         command
             .args(args)
             .stdin(std::process::Stdio::null())
@@ -606,7 +619,15 @@ impl Runtime {
                     )
                     .await
             }
-            ModelId::Parakeet => bail!(models::NOT_USABLE),
+            ModelId::Parakeet => {
+                let audio = self.speech(media, source, directory, control).await?;
+                control
+                    .timed(
+                        "Reconociendo la voz con Parakeet…",
+                        self.parakeet(lease, &audio, media.duration, directory, control),
+                    )
+                    .await
+            }
         }
     }
 

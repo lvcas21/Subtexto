@@ -158,8 +158,10 @@ impl Setup {
     }
 }
 
-/// Turbo with this content already installed, for the tests of other modules.
-pub(crate) fn installed_turbo(
+/// Turbo with this content and Parakeet with this program already installed, for the
+/// tests of other modules.
+pub(crate) fn installed_models(
+    engine: &Path,
     root: PathBuf,
     runtime: &Path,
     shutdown: CancellationToken,
@@ -180,7 +182,24 @@ pub(crate) fn installed_turbo(
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join(TURBO_MODEL), body).unwrap();
     fs::write(folder.join(INSTALLED_MARK), turbo.folder()).unwrap();
-    Models::with_catalog(root, runtime, shutdown, vec![turbo].leak(), origin()).unwrap()
+    let body = fs::read(engine).unwrap();
+    let parakeet = package(
+        ModelId::Parakeet,
+        "1",
+        vec![Download {
+            url: "",
+            hosts: LOCAL,
+            size: body.len() as u64,
+            sha256: sha256(&body),
+            content: Content::File(PARAKEET_ENGINE),
+        }],
+    );
+    let folder = root.join(parakeet.folder());
+    fs::create_dir_all(folder.join("engine")).unwrap();
+    fs::copy(engine, folder.join(PARAKEET_ENGINE)).unwrap();
+    fs::write(folder.join(INSTALLED_MARK), parakeet.folder()).unwrap();
+    let catalog = vec![turbo, parakeet].leak();
+    Models::with_catalog(root, runtime, shutdown, catalog, origin()).unwrap()
 }
 
 /// Makes every check of a package wait until the result is called.
@@ -919,7 +938,8 @@ async fn checking_a_package_does_not_block_the_rest() {
 async fn a_cancelled_check_frees_the_model_and_decides_nothing() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("models");
-    let models = installed_turbo(root, temp.path(), CancellationToken::new());
+    let any = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
+    let models = installed_models(any, root, temp.path(), CancellationToken::new());
     let cancel = CancellationToken::new();
     cancel.cancel();
     assert!(models.acquire(ModelId::Turbo, &cancel).await.is_err());
@@ -935,7 +955,8 @@ async fn a_cancelled_check_frees_the_model_and_decides_nothing() {
 async fn usable_answers_without_reading_the_files() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("models");
-    let models = installed_turbo(root.clone(), temp.path(), CancellationToken::new());
+    let any = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
+    let models = installed_models(any, root.clone(), temp.path(), CancellationToken::new());
     let release = hold_checks(&models);
     models.usable(ModelId::Turbo).await.unwrap();
     models.usable(ModelId::Base).await.unwrap();
