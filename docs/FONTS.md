@@ -35,21 +35,24 @@ archivos y extrae la fuente seleccionada dentro del trabajo de exportación;
 FFmpeg/libass la carga mediante `fontsdir=fonts`. Los pesos 400 se exportan sin negrita
 sintética y los 700 con el peso correspondiente. No se instalan fuentes globalmente.
 
-libass calcula el tamaño con la altura de línea de Windows de cada fuente y el
-navegador con el cuadratín. Las ocho familias añadidas en 1.6 guardan en `export`
-la escala y el desplazamiento vertical, en cuadratines, que igualan el MP4 con la
-vista previa. Se obtienen de las tablas `OS/2`, `hhea` y `head` del propio archivo.
-Las demás fuentes no llevan ese ajuste, por lo que su MP4 sale con un texto menor
-que el de la vista previa. En todas, el interlineado de varias líneas puede ser
-mayor en el MP4.
+libass calcula tamaño, interlineado y centrado con las medidas de Windows de cada
+fuente; el navegador usa el cuadratín y un interlineado de 1,1. En las familias con
+`matchPreview`, la copia del TTF que recibe cada exportación cambia solo esas dos
+medidas (`usWinAscent` y `usWinDescent` de la tabla `OS/2`) por las de la vista previa.
+Las letras y el archivo incluido no cambian. También ajusta el margen vertical del
+fondo. Lo usan las ocho familias añadidas en 1.6.
+
+Las demás fuentes no llevan ese ajuste, para no cambiar el resultado de los proyectos
+existentes: su MP4 sale con un texto menor que el de la vista previa. En todas pueden
+variar los saltos de línea automáticos y el margen horizontal del fondo.
 
 El instalador incluye también archivos y licencias en `licenses/subtitle-fonts`.
 
-Los tests comprueban hashes, licencias, peso TrueType, medidas de exportación y
-caracteres españoles.
+Los tests comprueban hashes, licencias, peso TrueType y caracteres españoles.
 La prueba de navegador carga cada familia y exporta un MP4 real con ella, verifica
-que recibió el mismo TTF y que las familias producen imágenes distintas. Con las
-ocho de 1.6 compara además tamaño y posición en horizontal y vertical.
+que recibió el mismo TTF, salvo esas dos medidas, y que las familias producen imágenes
+distintas. Con las ocho de 1.6 compara además tamaño, posición e interlineado en
+horizontal y vertical.
 
 ## Selector y diseños
 

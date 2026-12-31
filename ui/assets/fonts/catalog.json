@@ -79,10 +79,7 @@
     "license": "OFL-bangers.txt",
     "source": "https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/bangers",
     "sha256": "4160a7311de9342674cce9160cde9fcbb30f48190397d86ff1b70b455af65824",
-    "export": {
-      "scale": 1.757,
-      "shift": 0.1715
-    }
+    "matchPreview": true
   },
   {
     "id": "sigmarone",
@@ -92,10 +89,7 @@
     "license": "OFL-sigmarone.txt",
     "source": "https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/sigmarone",
     "sha256": "0817eb698a5c4aac2c07bb84be1ead806494c489da468db23f5ffd9bcf3f0970",
-    "export": {
-      "scale": 1.648,
-      "shift": 0.005
-    }
+    "matchPreview": true
   },
   {
     "id": "russoone",
@@ -105,10 +99,7 @@
     "license": "OFL-russoone.txt",
     "source": "https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/russoone",
     "sha256": "bc0abcc660bd8b7ad3000ecb2898a27c58a29a50f7ec81652fa12e75148d09df",
-    "export": {
-      "scale": 1.205,
-      "shift": 0
-    }
+    "matchPreview": true
   },
   {
     "id": "pacifico",
@@ -118,10 +109,7 @@
     "license": "OFL-pacifico.txt",
     "source": "https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/pacifico",
     "sha256": "5b6c0d5334a7bf77dea52b975c5a0c408878c0f7115ed5b6fb151f634b7bf701",
-    "export": {
-      "scale": 1.935,
-      "shift": 0.0855
-    }
+    "matchPreview": true
   },
   {
     "id": "caveatbrush",
@@ -131,10 +119,7 @@
     "license": "OFL-caveatbrush.txt",
     "source": "https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/caveatbrush",
     "sha256": "e565bd7bffd895ca64f8d1cb77c816b9b38d9c010246386a07c9648592f6f282",
-    "export": {
-      "scale": 1.26,
-      "shift": 0
-    }
+    "matchPreview": true
   },
   {
     "id": "shrikhand",
@@ -144,10 +129,7 @@
     "license": "OFL-shrikhand.txt",
     "source": "https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/shrikhand",
     "sha256": "8ba32f6d6a96fb8dbc92fc1acfbc4d2123d5348063d89b2c3dd784e7afcb81af",
-    "export": {
-      "scale": 1.458,
-      "shift": 0
-    }
+    "matchPreview": true
   },
   {
     "id": "blackopsone",
@@ -157,10 +139,7 @@
     "license": "OFL-blackopsone.txt",
     "source": "https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/blackopsone",
     "sha256": "282a825b5f294377387e3969f765408157dbea8da0f5d0aae68c6bc704b145b3",
-    "export": {
-      "scale": 1.4263,
-      "shift": 0.0881
-    }
+    "matchPreview": true
   },
   {
     "id": "pressstart2p",
@@ -170,9 +149,6 @@
     "license": "OFL-pressstart2p.txt",
     "source": "https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/pressstart2p",
     "sha256": "034c77f1f05ec89421e4a63f0e3a4ca1ecf852cc6d2bf611f126f275728e017d",
-    "export": {
-      "scale": 1.374,
-      "shift": -0.187
-    }
+    "matchPreview": true
   }
 ]
