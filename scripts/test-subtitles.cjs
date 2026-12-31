@@ -15,7 +15,7 @@ const system = ['arial', 'verdana', 'georgia', 'trebuchet', 'courier', 'impact']
 // Linux replaces the Windows fonts with others, so comparing them there proves nothing.
 const windows = process.platform === 'win32', fonts = windows ? [...bundled, ...system] : bundled;
 const TEXT = 'Así cortamos los subtítulos: primero bien-y-después mejor, incluso electroencefalografista.';
-// Distance, in pixels of the video, that preview rounding can move a letter.
+// Distance, in pixels of the video, allowed for browser rounding and antialiasing.
 const NEAR = 4;
 const VIDEOS = [{ name: 'horizontal', width: 1280, height: 720, size: 6 }, { name: 'vertical', width: 720, height: 1280, size: 5 }];
 
@@ -64,8 +64,21 @@ function mismatch(a, b, video) {
   return Math.max(missing(a, b), missing(b, a));
 }
 
+// Largest difference between the sides of the background of one line. It reads the
+// middle of each line, away from rounded corners and from the neighboring lines.
+function backgroundGap(a, b, { width }, centers) {
+  const sides = (marked, y) => {
+    const row = marked.subarray(y * width, (y + 1) * width);
+    return [row.indexOf(1), row.lastIndexOf(1)];
+  };
+  return Math.max(...centers.map(y => {
+    const [left, right] = sides(a, y), [from, to] = sides(b, y);
+    return Math.max(Math.abs(left - from), Math.abs(right - to));
+  }));
+}
+
 async function open(origin, browser, video) {
-  const page = await (await browser.newContext({ viewport: { width: 1440, height: 1100 }, deviceScaleFactor: 2 })).newPage();
+  const page = await (await browser.newContext({ viewport: { width: 1440 + video.width, height: 1300 } })).newPage();
   page.on('pageerror', error => { throw error; });
   const file = path.join(output, video.name + '.mp4');
   execFileSync(ffmpeg, ['-v', 'error', '-nostdin', '-y', '-f', 'lavfi', '-i', `color=c=0x808080:s=${video.width}x${video.height}:r=5:d=2`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', file], { windowsHide: true });
@@ -77,7 +90,10 @@ async function open(origin, browser, video) {
   await page.locator('#style-tab').click();
   await page.locator('#caption-size').fill(String(video.size)); await page.locator('#caption-size').dispatchEvent('change');
   await page.locator('#caption-position').selectOption('middle');
-  await page.addStyleTag({ content: '.ratio{display:none}.caption-overlay{outline:0!important}' });
+  // Shows the preview at the size of the video and on whole pixels. Otherwise the
+  // screenshot crops a fraction of a pixel and browser rounding grows with the scale.
+  await page.addStyleTag({ content: `body{width:1440px}.media-stage{position:fixed!important;left:1440px;top:0;width:${video.width}px;height:${video.height}px}.ratio,.toast{display:none}.caption-overlay{outline:0!important}` });
+  assert.deepEqual(await page.locator('#screen').boundingBox(), { x: 1440, y: 0, width: video.width, height: video.height });
   return page;
 }
 async function compare(page, video, font, { preset = 'box', mode = 'phrase', name = font, text = TEXT } = {}) {
@@ -93,7 +109,8 @@ async function compare(page, video, font, { preset = 'box', mode = 'phrase', nam
   const lines = await page.evaluate(async () => {
     const overlay = document.getElementById('caption-overlay'), style = getComputedStyle(overlay);
     await document.fonts.load(style.fontWeight + ' 24px ' + style.fontFamily); await document.fonts.ready;
-    return Math.round(overlay.getBoundingClientRect().height / parseFloat(style.lineHeight));
+    const box = overlay.getBoundingClientRect(), count = Math.round(box.height / parseFloat(style.lineHeight));
+    return Array.from({ length: count }, (_, index) => Math.round(box.top - document.getElementById('screen').getBoundingClientRect().top + box.height * (index + .5) / count));
   });
   await page.locator('#screen').screenshot({ path: shot });
   await page.locator('#export-button').click();
@@ -101,7 +118,7 @@ async function compare(page, video, font, { preset = 'box', mode = 'phrase', nam
   await page.locator('#export-confirm').click();
   await (await downloaded).saveAs(movie);
   await page.locator('#export-dialog').waitFor({ state: 'hidden' });
-  return { líneas: lines, ...report(shot, movie, video, name, preset === 'box') };
+  return { líneas: lines.length, ...report(shot, movie, video, name, preset === 'box' && lines) };
 }
 function report(shot, movie, video, name, box) {
   const images = [shot, movie].map(file => pixels(file, video));
@@ -117,6 +134,7 @@ function report(shot, movie, video, name, box) {
     row['fondo x px'] = Math.max(Math.abs(c.left - d.left), Math.abs(c.right - d.right));
     row['fondo y px'] = Math.max(Math.abs(c.top - d.top), Math.abs(c.bottom - d.bottom));
     row['fondo distinto %'] = round(mismatch(back, other, video));
+    row['fondo por línea px'] = backgroundGap(back, other, video, box);
   }
   return row;
 }
@@ -130,17 +148,25 @@ async function main() {
     for (const font of fonts) rows.push(await compare(page, video, font));
     for (const [preset, mode] of [['classic', 'phrase'], ['classic', 'karaoke'], ['box', 'karaoke'], ['box', 'word']]) rows.push(await compare(page, video, 'poppins', { preset, mode, name: `poppins-${preset}-${mode}` }));
     rows.push(await compare(page, video, 'poppins', { text: 'Primera línea\n\n  Tercera   línea', name: 'poppins-línea-vacía' }));
+    rows.push(await compare(page, video, 'arial', { text: 'Uno\u00a0\u00a0\u00a0\u00a0dos \u2003tres', name: 'espacios-visibles' }));
     return rows;
   }))).flat();
   console.table(rows);
   const wrong = rows.filter(row => Math.abs(row['ancho MP4/vista %'] - 100) > 2 || row['borde x px'] > 5 || row['borde y px'] > 5 || row['texto distinto %'] > 1
-    || row['fondo x px'] > 5 || row['fondo y px'] > 5 || row['fondo distinto %'] > 2.5);
+    || row['fondo x px'] > 5 || row['fondo y px'] > 5 || row['fondo distinto %'] > 1 || row['fondo por línea px'] > 4);
   assert.deepEqual(wrong, [], 'La vista previa y el MP4 no coinciden');
   assert(rows.some(row => row.líneas > 3), 'El texto de prueba no llegó a partirse en varias líneas');
   console.log(`PASS: vista previa y MP4 iguales en horizontal y vertical con ${fonts.length} fuentes, saltos automáticos, fondo, resaltado y palabra a palabra`);
   if (!windows) console.log('OMITIDO: ' + system.join(', ') + '. Son fuentes de Windows y solo se comprueban en Windows.');
   console.log('Resultados: ' + output);
 }
-main().catch(async error => { await captureFailure(browser, output, error); console.error(error.stack); process.exitCode = 1; }).finally(async () => {
-  if (browser) await browser.close(); child.stdin.end(); setTimeout(() => child.kill(), 5000).unref();
+// Copies of the Windows fonts cannot reach the files that CI publishes.
+function systemCopies() {
+  const names = new Set(require('../ui/assets/fonts/catalog.json').map(font => font.file));
+  return fs.readdirSync(output, { recursive: true, withFileTypes: true }).filter(file => /\.tt[cf]$/i.test(file.name) && !names.has(file.name)).map(file => path.join(file.parentPath, file.name));
+}
+main().then(() => assert.deepEqual(systemCopies(), [], 'Quedaron copias de fuentes del sistema')).catch(async error => { await captureFailure(browser, output, error); console.error(error.stack); process.exitCode = 1; }).finally(async () => {
+  if (browser) await browser.close();
+  child.once('exit', () => systemCopies().forEach(file => fs.rmSync(file)));
+  child.stdin.end(); setTimeout(() => child.kill(), 5000).unref();
 });

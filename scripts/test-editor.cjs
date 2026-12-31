@@ -168,9 +168,9 @@ async function main(){
     const folder=fs.readdirSync(path.join(output,'jobs')).map(id=>path.join(output,'jobs',id)).find(dir=>fs.existsSync(path.join(dir,'fonts',font.file)));
     assert(folder,'Export did not receive its font: '+font.family);
     const received=fs.readFileSync(path.join(folder,'fonts',font.file)),source=fs.readFileSync(path.join(root,'ui/assets/fonts',font.file));
-    // Only the Windows ascent and descent may differ from the bundled file.
-    const entry=Array.from({length:source.readUInt16BE(4)},(_,i)=>12+i*16).find(at=>source.toString('latin1',at,at+4)==='OS/2');
-    source.copy(received,source.readUInt32BE(entry+8)+74,source.readUInt32BE(entry+8)+74,source.readUInt32BE(entry+8)+78);
+    // Only the Windows ascent and descent, and their checksums, may differ from the bundled file.
+    const entry=tag=>Array.from({length:source.readUInt16BE(4)},(_,i)=>12+i*16).find(at=>source.toString('latin1',at,at+4)===tag);
+    for(const at of [source.readUInt32BE(entry('OS/2')+8)+74,entry('OS/2')+4,source.readUInt32BE(entry('head')+8)+8])source.copy(received,at,at,at+4);
     assert.equal(createHash('sha256').update(received).digest('hex'),font.sha256);
   }
   assert.equal(shapes.size,fontCatalog.length,'Font exports fell back to the same face');
