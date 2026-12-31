@@ -134,7 +134,19 @@ function readStored(key) {
 function store(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; }
 }
+const setApart = (kind, draft) => store('subtexto-' + kind + '-v2:' + draft.projectId + ':' + Date.now(), draft);
+// The stored draft that saving this data does not confirm, for example the one of another tab.
+function unconfirmedDraft(data) {
+  const draft = readStored(draftKey(data.projectId));
+  const confirmed = (draft?.writerId ?? null) === (data.writerId ?? null) && !(draft?.sequence > data.sequence);
+  return draft?.dirty && !confirmed ? draft : null;
+}
 function cacheDraft(data) {
+  const other = unconfirmedDraft(data);
+  if (other && !(data.dirty && setApart('conflict', other))) {
+    if (data.dirty && state.project?.projectId === data.projectId) cacheAvailable = false;
+    return;
+  }
   try {
     localStorage.setItem(draftKey(data.projectId), JSON.stringify(data));
     if (state.project?.projectId === data.projectId) {
@@ -354,21 +366,26 @@ function holds(document) {
 // Opens a project from any view. Must run inside a transition.
 async function enterProject(id, options) {
   const {document, draft, kind, message} = await recoverDocument(id, {opening:true, ...options});
+  let copied = true;
   if (document.archived || document.deleted) throw Object.assign(new Error('Restaura este proyecto desde Proyectos para abrirlo.'), {unavailable:true});
   // Coming back to the same project keeps its undo history.
   if (draft || !holds(document)) {
     await loadProject(await json('/api/projects/' + encodeURIComponent(document.mediaId)), {document, ready:() => {
       // Until here the draft is still the stored one, so a failed opening can be repeated.
-      if (draft && !store('subtexto-' + kind + '-v2:' + document.projectId + ':' + Date.now(), draft) && draft.mediaId !== document.mediaId) {
+      if (!draft) return;
+      copied = setApart(kind, {...draft, projectId:document.projectId});
+      if (copied) {
+        if (!unconfirmedDraft({...draft, projectId:document.projectId})) localStorage.removeItem(draftKey(document.projectId));
+      } else if (draft.mediaId !== document.mediaId || !draft.storageVersion) {
         throw new Error('No se pudo conservar una copia del borrador. Libera espacio e inténtalo de nuevo.');
-      }
+      } else saver.writerId = crypto.randomUUID(); // Later saves must not pass for the draft that stays stored.
     }});
   }
   if (draft) {
     const undoable = draft.mediaId === document.mediaId;
     if (undoable) history.past.push({captions:structuredClone(draft.captions ?? []).map(caption => ({...caption, id:caption.id || newId()})), style:normalizeStyle(draft.style)});
     renderButtons();
-    notify(message + (undoable ? ' Con Deshacer recuperas tu borrador.' : ' Se conserva una copia de tu borrador en este equipo.'), true);
+    notify(message + (!copied ? ' Con Deshacer recuperas tu borrador. No hay espacio para copiarlo aparte: se conserva el original y se ofrecerá de nuevo al abrir.' : undoable ? ' Con Deshacer recuperas tu borrador.' : ' Se conserva una copia de tu borrador en este equipo.'), true);
   }
   showView('editor');
   offerTranscription();
@@ -460,7 +477,7 @@ async function loadProject(project, {document = null, changes = null, ready = ()
   updateTime(initialTime);
   if (changes) save();
   else {
-    cacheDraft({...editorSnapshot(), revision:document.revision, generation:document.generation ?? 0, dirty:false});
+    cacheDraft({...editorSnapshot(), revision:document.revision, generation:document.generation ?? 0, writerId:document.writerId, sequence:document.sequence, dirty:false});
     renderSaveStatus('saved');
   }
   $('save-status').dataset.projectId = project.id;
@@ -1384,6 +1401,8 @@ async function deliverTranscription({projectId, logicalId, captions, originalCap
         || (document.generation ?? 0) !== originalGeneration || !sameCaptions(document.captions, originalCaptions)) throw new Error('El proyecto cambió.');
     const saved = await json(editorUrl(projectId), {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...document, captions, selected:captions[0].id})});
     cacheSaved(saved);
+    // An earlier result of this video must not be offered over the one just saved.
+    if ((unsavedResults.get(logicalId) ?? readStored(resultKey(logicalId)))?.projectId === projectId) forgetTranscription(logicalId);
     if (state.project?.projectId === logicalId && !holds(document)) closeProject();
     else if (state.project?.projectId === logicalId) {
       saver.register(saved);
@@ -1822,6 +1841,7 @@ setupUpdates({
 
 // The browser copy of a document that is already on disk.
 function cacheSaved(document) {
+  if (unconfirmedDraft(document)) return;
   const data = {...document, id:document.mediaId, storageVersion:2, dirty:false};
   store(draftKey(document.projectId), data);
   const active = readStored(stateKey);

@@ -117,7 +117,7 @@ async function views(file){
   await page.locator('.brand').click();await $('projects-view').waitFor({state:'visible'});
   let document=await editor(c);assert.equal(document.name,'Canción final');assert.equal(document.captions[0].text,'Editado C');
   await page.waitForFunction(id=>document.activeElement.closest('.library-project')?.dataset.projectId===id,c);assert.equal(await focused(page),'Abrir');
-  assert.equal(await $('continue-name').innerText(),'Continuar «Canción final»');
+  await page.waitForFunction(()=>document.getElementById('continue-name').textContent==='Continuar «Canción final»');
   await page.keyboard.press('Control+z');assert.equal((await editor(c)).revision,document.revision);
   // The same project keeps its undo history, also after renaming it from the list.
   page.once('dialog',dialog=>dialog.accept('Canción'));await cardOf(page,c).getByRole('button',{name:'Renombrar',exact:true}).click();
@@ -311,8 +311,45 @@ async function dataSafety(file){
   await openCard(page,b);assert.equal(await text().inputValue(),'Disco B');await $('undo').click();assert.equal(await text().inputValue(),'Borrador B');
   assert.equal(await page.evaluate(id=>Object.keys(localStorage).filter(key=>key.startsWith('subtexto-conflict-v2:'+id)).length,b),1);
   await enterProjects(page);assert.equal((await editor(b)).captions[0].text,'Borrador B');
-  assert.deepEqual(errors,[]);
   console.log('PASS: los borradores pendientes sobreviven a las acciones de la lista y a una apertura fallida');
+
+  // A draft that another tab leaves during a write is not confirmed by its answer.
+  const stored=(id,value)=>page.evaluate(([id,value])=>Object.keys(localStorage).some(key=>key.includes(id)&&localStorage.getItem(key).includes(value)),[id,value]);
+  for(const background of [true,false]){
+    const c=await upload('Pestañas.mp4'),fix='De otra pestaña';await put(c,{captions:cue('Disco C')});await page.reload();await openCard(page,c);
+    if(background){await transcribe();await enterProjects(page);}
+    let free,arrived;const gate=new Promise(resolve=>{free=resolve;}),sent=new Promise(resolve=>{arrived=resolve;});
+    await page.route('**/api/projects/*/editor',async route=>{if(route.request().method()!=='PUT')return route.continue();arrived();await gate;await route.continue();});
+    if(background)done=true;else await text().fill('Guardado normal');
+    await sent;await keep(await editor(c),{captions:cue(fix),writerId:'otra-pestaña'});free();
+    if(background)await toast('Subtítulos guardados en');else await page.waitForFunction(()=>document.getElementById('save-status').textContent.includes('Cambios guardados'));
+    await allowPut();assert.equal((await draft(c)).captions[0].text,fix);
+    // Editing afterwards sets it apart instead of replacing it.
+    if(!background){await text().fill('Otra edición');await clean(c);await enterProjects(page);assert(await stored(c,fix));}
+    else{await openCard(page,c);assert.equal(await text().inputValue(),'Voz');await $('undo').click();assert.equal(await text().inputValue(),fix);await enterProjects(page);}
+  }
+  console.log('PASS: el borrador de otra pestaña sobrevive a un guardado en curso');
+
+  // Without space for a copy, the only stored draft stays, also after editing and reloading.
+  const d=await upload('Lleno.mp4'),only='Borrador único '+'z'.repeat(8192);await page.reload();await cardOf(page,d).waitFor();
+  await keep(await editor(d),{captions:cue(only)});await put(d,{captions:cue('Disco D')});
+  await page.evaluate(()=>{let low=0,high=6*1024*1024;while(low<high){const size=Math.ceil((low+high)/2);try{localStorage.setItem('relleno','x'.repeat(size));low=size;}catch{high=size-1;}}});
+  await openCard(page,d);await toast('No hay espacio');await text().fill('Edición posterior');await enterProjects(page);
+  assert.equal((await editor(d)).captions[0].text,'Edición posterior');assert.equal((await draft(d)).captions[0].text,only);
+  await page.reload();await openCard(page,d);assert.equal(await text().inputValue(),'Edición posterior');
+  await page.evaluate(()=>localStorage.removeItem('relleno'));await $('undo').click();assert.equal(await text().inputValue(),only);
+  await clean(d);await enterProjects(page);assert.equal((await editor(d)).captions[0].text,only);
+  console.log('PASS: sin espacio para otra copia se conserva el borrador original');
+
+  // A rejected result is not offered again once a newer one is on disk.
+  const e=await upload('Resultados.mp4');await put(e,{captions:cue('Disco E')});await page.reload();await cardOf(page,e).waitFor();
+  const pending=()=>page.evaluate(id=>localStorage.getItem('subtexto-transcription-result:'+id),e);
+  await page.evaluate(([id,captions])=>localStorage.setItem('subtexto-transcription-result:'+id,JSON.stringify({projectId:id,captions})),[e,cue('Antiguo')]);
+  page.once('dialog',dialog=>dialog.dismiss());await openCard(page,e);assert(await pending());
+  await transcribe();await enterProjects(page);done=true;await toast('Subtítulos guardados en');
+  assert.equal(await pending(),null);await openCard(page,e);assert.equal(await text().inputValue(),'Voz');assert.equal((await editor(e)).captions[0].text,'Voz');
+  assert.deepEqual(errors,[]);
+  console.log('PASS: un resultado antiguo no se ofrece sobre otro más reciente ya guardado');
 }
 
 async function main(){

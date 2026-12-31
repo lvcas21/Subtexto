@@ -35,6 +35,9 @@ la relación original. La restauración selecciona de nuevo los medios anteriore
 - Mientras un borrador recuperado no pueda guardarse, el proyecto no se puede renombrar,
   duplicar, archivar, enviar a la papelera ni cambiar de video desde la lista: primero
   hay que abrirlo. Una apertura fallida deja el borrador donde estaba.
+- Una respuesta del servidor solo reemplaza en la caché el borrador que confirma. El que
+  dejó otra pestaña se conserva y, si se sigue editando, se copia aparte. Si no hay
+  espacio para la copia, se mantiene el original y se avisa.
 - Una importación en curso marca su carpeta con import.partial hasta quedar guardada.
   Al iniciar se eliminan solo las carpetas con esa marca y sin project.json, que
   corresponden a importaciones interrumpidas al cerrar la aplicación.
