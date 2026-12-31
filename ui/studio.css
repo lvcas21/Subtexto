@@ -204,6 +204,7 @@ progress:indeterminate::-webkit-progress-bar{background:linear-gradient(95deg,#4
 .workspace-footer>div{display:flex;align-items:center;gap:6px;min-width:0}
 .workspace-footer .footer-actions{gap:12px;flex-wrap:wrap;justify-content:flex-end}
 .workspace-footer>div span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-footer #installed-version{color:var(--muted);font-variant-numeric:tabular-nums;max-width:100%}
 .workspace-footer i{width:13px;height:13px}
 .workspace-footer .button{height:27px;font-size:10.5px;color:var(--quiet)}
 .workspace-footer #download-windows{color:var(--accent)}

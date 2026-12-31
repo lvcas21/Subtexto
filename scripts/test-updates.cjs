@@ -8,17 +8,18 @@ async function main(){
   child=spawn(serverBinary,[],{cwd:root,windowsHide:true,env:{...process.env,PORT:'0',SUBTEXTO_DATA:output,SUBTEXTO_EXIT_ON_STDIN_CLOSE:'1'},stdio:['pipe','pipe','pipe']});
   await new Promise((resolve,reject)=>{let stdout='',diagnostics='';const timer=setTimeout(()=>reject(Error('Server timeout: '+diagnostics)),15000);child.on('error',reject);child.stderr.on('data',chunk=>{diagnostics+=chunk;});child.stdout.on('data',chunk=>{stdout+=chunk;const found=stdout.match(/http:\/\/127\.0\.0\.1:\d+/);if(found){origin=found[0];clearTimeout(timer);resolve();}});});
   browser=await chromium.launch(browserOptions);
-  const standalone=await browser.newPage();await standalone.goto(origin);assert(await standalone.locator('#check-updates').isDisabled());await standalone.close();
+  const standalone=await browser.newPage();await standalone.goto(origin);assert(await standalone.locator('#check-updates').isDisabled());assert(await standalone.locator('#installed-version').isHidden());await standalone.close();
   const context=await browser.newContext();await context.tracing.start({screenshots:true,snapshots:true});
   await context.addInitScript(()=>{
-    const fixture=window.updateFixture={checks:0,installs:0,kind:'available',installError:false,view:{phase:'idle',currentVersion:'1.4.0'}};
+    const currentVersion='1.4.0-alpha.1';
+    const fixture=window.updateFixture={checks:0,installs:0,kind:'available',installError:false,view:{phase:'idle',currentVersion}};
     const copy=()=>structuredClone(fixture.view);
     window.__SUBTEXTO_UPDATER__={
       status:async()=>copy(),
       check:async()=>{
         fixture.checks++;
-        if(fixture.kind==='error'){fixture.view={phase:'error',currentVersion:'1.4.0',error:'Sin conexión con GitHub'};throw Error(fixture.view.error);}
-        fixture.view=fixture.kind==='current'?{phase:'current',currentVersion:'1.4.0'}:{phase:'available',currentVersion:'1.4.0',version:'1.5.0',notes:'<img src=x onerror="window.untrustedNotes=true">\nNotas de la versión'};
+        if(fixture.kind==='error'){fixture.view={phase:'error',currentVersion,error:'Sin conexión con GitHub'};throw Error(fixture.view.error);}
+        fixture.view=fixture.kind==='current'?{phase:'current',currentVersion}:{phase:'available',currentVersion,version:'1.5.0',notes:'<img src=x onerror="window.untrustedNotes=true">\nNotas de la versión'};
         return copy();
       },
       download:()=>new Promise((resolve,reject)=>{
@@ -36,7 +37,14 @@ async function main(){
     };
   });
   const page=await context.newPage();await page.goto(origin);await page.waitForFunction(()=>document.getElementById('save-status').dataset.projectId==='demo');
+  const installedVersion=page.locator('#installed-version');
+  await installedVersion.waitFor({state:'visible'});
+  assert.equal(await installedVersion.textContent(),'Subtexto 1.4.0-alpha.1');
+  await page.setViewportSize({width:760,height:700});
+  assert(await installedVersion.evaluate(node=>node.scrollWidth<=node.clientWidth));
+  await page.setViewportSize({width:1280,height:720});
   await page.locator('#update-banner').waitFor({state:'visible'});assert.equal(await page.evaluate(()=>updateFixture.checks),1);
+  assert.equal(await installedVersion.textContent(),'Subtexto 1.4.0-alpha.1');
   await page.locator('#update-open').click();assert.equal(await page.locator('#update-notes img').count(),0);assert.equal(await page.evaluate(()=>Boolean(window.untrustedNotes)),false);
   await page.locator('#update-close').click();await page.locator('#update-dismiss').click();assert(await page.locator('#update-banner').isHidden());
   await page.locator('#check-updates').click();assert(await page.locator('#update-dialog').isVisible());assert(await page.locator('#update-banner').isVisible());
@@ -44,7 +52,9 @@ async function main(){
   await page.waitForFunction(()=>document.getElementById('update-status').textContent.includes('más reciente'));assert(await page.locator('#update-banner').isHidden());
   await page.locator('#update-close').click();await page.evaluate(()=>{updateFixture.kind='error';});await page.locator('#check-updates').click();
   await page.waitForFunction(()=>document.getElementById('update-error').textContent.includes('Sin conexión'));assert.equal(await page.locator('#workspace').evaluate(node=>node.inert),false);
-  await page.locator('#update-close').click();await page.evaluate(()=>{updateFixture.kind='available';});await page.locator('#check-updates').click();
+  await page.locator('#update-close').click();
+  assert.equal(await installedVersion.textContent(),'Subtexto 1.4.0-alpha.1');
+  await page.evaluate(()=>{updateFixture.kind='available';});await page.locator('#check-updates').click();
   await page.getByRole('button',{name:'Descargar actualización',exact:true}).click();
   await page.waitForFunction(()=>document.getElementById('update-progress').value===50);
   await page.locator('#update-cancel-download').click();await page.getByRole('button',{name:'Descargar actualización',exact:true}).waitFor();

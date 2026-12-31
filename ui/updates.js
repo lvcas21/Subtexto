@@ -4,6 +4,7 @@ const errorText=error=>error?.message || String(error);
 export function setupUpdates({bridge=window.__SUBTEXTO_UPDATER__,canInstall,flush,lockEditor}) {
   const $=id=>document.getElementById(id);
   const dialog=$('update-dialog');
+  const installedVersion=$('installed-version');
   let view={phase:'idle'},dismissed=null,request=false,lastCheck=0,localError='',installing=false;
   if(!bridge){$('check-updates').title='Disponible en la aplicación de escritorio para Windows.';return;}
   function render(){
@@ -11,6 +12,8 @@ export function setupUpdates({bridge=window.__SUBTEXTO_UPDATER__,canInstall,flus
     const available=Boolean(view.version)&&['available','downloading','ready','installing'].includes(view.phase);
     $('check-updates').disabled=busy;
     $('update-current').textContent=view.currentVersion?'Versión instalada: '+view.currentVersion:'';
+    installedVersion.textContent=view.currentVersion?'Subtexto '+view.currentVersion:'';
+    installedVersion.hidden=!view.currentVersion;
     $('update-banner').hidden=!available || dismissed===view.version;
     $('update-banner-text').textContent=view.phase==='downloading'?'Descargando Subtexto '+view.version+'…':view.phase==='ready'?'Subtexto '+view.version+' está listo para instalar.':'Hay una nueva versión: Subtexto '+view.version;
     const labels={idle:'Revisa si hay una nueva versión de Subtexto.',checking:'Buscando actualizaciones en GitHub Releases…',current:'Estás usando la versión más reciente disponible.',available:'Está disponible Subtexto '+view.version+'.',downloading:'Descargando '+megabytes(view.downloaded||0)+(view.total?' de '+megabytes(view.total):'')+'…',ready:'Descarga verificada. Puedes instalarla cuando estés listo.',installing:'Instalando. Subtexto se reiniciará al terminar.',error:'No se pudo revisar si hay actualizaciones. Puedes intentarlo de nuevo.'};
