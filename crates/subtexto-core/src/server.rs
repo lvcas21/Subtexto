@@ -35,6 +35,8 @@ use uuid::Uuid;
 /// Present in a project folder until its import has been saved.
 const IMPORT_MARK: &str = "import.partial";
 static PUBLIC: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../ui");
+/// Simultaneous imports.
+const IMPORTS: u32 = 2;
 const BYTE_LIMIT: u64 = 2_000_000_000;
 const JSON_LIMIT: usize = 6_000_000;
 // Exports add the lines of the preview, at most seven bytes for each character
@@ -191,7 +193,7 @@ impl Studio {
             storage,
             runtime,
             jobs: RwLock::new(HashMap::new()),
-            imports: Arc::new(Semaphore::new(2)),
+            imports: Arc::new(Semaphore::new(IMPORTS as usize)),
             active_imports: RwLock::new(HashMap::new()),
             processing: Arc::new(Semaphore::new(2)),
             heavy: Arc::new(Semaphore::new(1)),
@@ -267,7 +269,7 @@ impl Studio {
         })
     }
 
-    /// Cancels everything and waits for the running jobs to end their processes, which
+    /// Cancels everything and waits for jobs and imports to end their processes, which
     /// could otherwise keep working for a long time after the application closes.
     pub async fn stop(&self) {
         self.shutdown.cancel();
@@ -277,6 +279,8 @@ impl Studio {
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
             }
+            // Every import holds one until it has cleaned up.
+            let _ = self.imports.acquire_many(IMPORTS).await;
         };
         let _ = tokio::time::timeout(Duration::from_secs(5), ended).await;
     }
@@ -1967,9 +1971,9 @@ mod tests {
                 .ancestors()
                 .map(|folder| folder.join(&name))
                 .find(|file| file.is_file())
-                .expect("cargo test builds the examples");
+                .expect("a filtered cargo test needs cargo build --examples before");
             std::fs::create_dir_all(bench.engine("ffmpeg").parent().unwrap()).unwrap();
-            for name in ["ffmpeg", "whisper-cli"] {
+            for name in ["ffmpeg", "ffprobe", "whisper-cli"] {
                 std::fs::copy(&engine, bench.engine(name)).unwrap();
             }
             bench
@@ -2206,9 +2210,6 @@ mod tests {
             bench
                 .send("DELETE", &format!("/api/jobs/{id}"), json!({}))
                 .await;
-            if let Some(release) = release {
-                release();
-            }
             let view = bench.finish(&id).await;
             assert_eq!(view["state"], "cancelled", "{stage}");
             assert_eq!(view["model"], "turbo");
@@ -2226,6 +2227,10 @@ mod tests {
                 (&view["state"], &view["model"]),
                 (&json!("done"), &json!("base"))
             );
+            // Until here another package was being checked.
+            if let Some(release) = release {
+                release();
+            }
         }
         assert_eq!(bench.send("GET", editor, json!({})).await.1, before);
         assert_eq!(bench.remove_turbo().await, StatusCode::OK);
@@ -2248,6 +2253,26 @@ mod tests {
         assert_eq!(bench.send("GET", editor, json!({})).await.1, before);
         assert_eq!(bench.remove_turbo().await, StatusCode::OK);
         bench.studio.shutdown.cancel();
+    }
+
+    #[tokio::test]
+    async fn closing_ends_the_conversion_of_an_import() {
+        let bench = Bench::new().await;
+        bench.order("ffmpeg", "wait");
+        let import = tokio::spawn(bench.studio.router().oneshot(local_request(
+            "POST",
+            format!("/api/projects?name=A.webm&importId={}", Uuid::new_v4()),
+            Body::from("video"),
+        )));
+        let started = bench.engine("ffmpeg").with_file_name("ffmpeg.args");
+        until(|| started.exists()).await;
+        bench.studio.stop().await;
+        // Windows does not delete the program of a running process.
+        std::fs::remove_file(bench.engine("ffmpeg")).unwrap();
+        let projects = bench.temp.path().join("data/projects");
+        assert_eq!(std::fs::read_dir(projects).unwrap().count(), 0);
+        let response = import.await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-//! Stands in for FFmpeg and Whisper in the tests of `server.rs`, which copy it with
+//! Stands in for FFmpeg, FFprobe and Whisper in the tests of `server.rs`, which copy it with
 //! their names. It is never part of the application.
 //!
 //! `<name>.do`, next to the program, can order it to `wait` or to `fail`. The
@@ -12,6 +12,13 @@ fn main() {
     fs::write(program.with_extension("args"), arguments.join("\n")).unwrap();
     if program.file_stem().unwrap() == "whisper-cli" {
         eprintln!("whisper_print_progress_callback: progress =  40%");
+    }
+    if program.file_stem().unwrap() == "ffprobe" {
+        // A video that needs a converted preview.
+        println!(
+            r#"{{"streams":[{{"codec_type":"video","codec_name":"vp9","width":640,"height":360,"index":0}}],"format":{{"duration":"2"}}}}"#
+        );
+        return;
     }
     match order.as_str() {
         // Bounded, so that a failed test leaves no process behind.

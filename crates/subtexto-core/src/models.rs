@@ -9,7 +9,7 @@ use std::{
     collections::HashMap,
     fmt, fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError},
     thread,
     time::{Duration, SystemTime},
 };
@@ -638,7 +638,17 @@ impl Models {
     /// Reads and compares every file the first time and whenever one changes.
     /// It takes long: call it without `state` and keep the package reserved.
     fn intact(&self, package: &Package, cancel: &CancellationToken) -> Result<bool> {
-        let _checking = self.checking.lock().unwrap_or_else(PoisonError::into_inner);
+        // Waiting for the check of another package can also be cancelled.
+        let _checking = loop {
+            if cancel.is_cancelled() {
+                return Err(Cancelled.into());
+            }
+            match self.checking.try_lock() {
+                Ok(guard) => break guard,
+                Err(TryLockError::Poisoned(error)) => break error.into_inner(),
+                Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(20)),
+            }
+        };
         let Some(dates) = self.dates(package) else {
             return Ok(false);
         };
