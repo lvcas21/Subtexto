@@ -4,7 +4,7 @@ use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -167,6 +167,23 @@ async fn transfer(
         bail!("El archivo descargado no coincide con el original. Se descartó por seguridad.")
     }
     Ok(())
+}
+
+/// SHA-256 of a file that is already on disk.
+pub(super) fn digest(path: &Path, cancel: &CancellationToken) -> Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut digest = Sha256::new();
+    let mut block = vec![0; BLOCK];
+    loop {
+        if cancel.is_cancelled() {
+            return Err(Cancelled.into());
+        }
+        let count = file.read(&mut block)?;
+        if count == 0 {
+            return Ok(format!("{:x}", digest.finalize()));
+        }
+        digest.update(&block[..count]);
+    }
 }
 
 pub(super) const IDLE: Duration = Duration::from_secs(30);

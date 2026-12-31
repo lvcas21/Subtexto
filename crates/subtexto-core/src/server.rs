@@ -243,7 +243,7 @@ impl Studio {
             }
         }
         Ok(UpdateGuard {
-            _models: self.models.pause()?,
+            _models: self.models.pause().await?,
             _mutations: mutations,
         })
     }

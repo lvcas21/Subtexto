@@ -34,6 +34,31 @@ CC BY 4.0, con atribución a NVIDIA, para los pesos de Parakeet. Los textos est�
 Del motor de Parakeet se usa la variante `MT`, que incluye las bibliotecas de Visual C++.
 La variante `MD` exigiría tenerlas instaladas en Windows.
 
+### Avisos del motor
+
+`sherpa-onnx-offline.exe` enlaza otras bibliotecas. La lista se obtuvo de la etiqueta
+[v2.0.4](https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4): `sherpa-onnx-core` en
+`sherpa-onnx/csrc/CMakeLists.txt`, las versiones en `cmake/*.cmake` y, para cada una,
+lo que enlaza o incluye a su vez en su propio repositorio.
+
+| Biblioteca | Licencia |
+| --- | --- |
+| kaldi-native-fbank 1.23.3, kaldi-decoder 0.6.5, kaldi-hmm-gmm 1.4.0, kaldi_native_io 1.23.2, kaldifst 1.9.2, OpenFst 1.8.5, simple-sentencepiece 0.7 | Apache 2.0 |
+| basic_filebuf de libc++ (en kaldifst y kaldi_native_io) | MIT o UIUC |
+| darts-clone 0.32 y ThreadPool (en simple-sentencepiece) | BSD-2 y zlib |
+| utf8proc 2.12.0 y datos Unicode | MIT y Unicode |
+| KISS FFT febd4cae | BSD-3 |
+| Eigen 5.0.1 | MPL 2.0 y BSD |
+| nlohmann/json 3.12.0 | MIT |
+| hclust-cpp 2026-02-25 | BSD-2 |
+| Supertonic, código adaptado en `text-utils.cc` | MIT |
+| ONNX Runtime 1.28.2, como DLL | MIT y avisos propios |
+
+Se incluyen todas las que participan en la compilación, aunque el enlazador descarte
+partes. Quedan fuera las de otros programas u opciones: PortAudio, websocketpp, asio,
+pybind11, googletest y las voces sintéticas. Los textos están en
+`licenses/sherpa-onnx-third-party.txt` y `licenses/onnxruntime-third-party.txt`.
+
 ## Carpeta
 
 `models`, dentro de la carpeta de datos de Subtexto (`.subtexto` en desarrollo).
@@ -45,6 +70,10 @@ Las actualizaciones no la modifican.
 | `.partial-<modelo>-<uuid>` | Descarga o extracción en curso |
 | `.removed-<modelo>-<uuid>` | Modelo retirado, pendiente de borrar |
 | `<modelo>.lock` | Coordina los procesos que comparten la carpeta |
+
+Subtexto solo borra lo que creó: las carpetas con el nombre exacto de una versión del
+catálogo y las temporales que contienen su marca, un archivo `.subtexto`. Cualquier otra
+carpeta se conserva, aunque el nombre se parezca.
 
 ## Instalación
 
@@ -60,8 +89,22 @@ Las actualizaciones no la modifican.
 Un fallo o una cancelación borra la carpeta parcial, y reintentar empieza desde cero.
 Si la aplicación se cierra a mitad, el siguiente inicio borra solo sus propios restos.
 
-Un modelo está instalado si están todos sus archivos con el tamaño esperado. Si falta
-alguno aparece como `damaged`: no se usa, y se puede descargar de nuevo o retirar.
+## Comprobación
+
+Consultar el estado solo mira que estén todos los archivos con el tamaño esperado.
+Antes del primer uso de cada ejecución, y cuando cambia la fecha de un archivo, se
+lee el paquete completo y se compara el SHA-256 de cada archivo con el catálogo. El
+resultado se guarda en memoria. Mientras tanto el estado es `verifying` y la interfaz
+sigue respondiendo.
+
+En una compilación de release, en el equipo de desarrollo (6 núcleos, archivos ya en la
+memoria caché de Windows), el primer uso tardó 4,2 s con Turbo y 3,2 s con Parakeet; los
+siguientes, menos de 1 ms. Tras reiniciar el equipo se suma la lectura del disco.
+
+Si falta un archivo o uno no coincide, el modelo aparece como `damaged`: no se usa, y se
+puede descargar de nuevo o retirar. Pedir la descarga también hace esta comprobación,
+así que un modelo alterado se puede reparar sin haberlo usado antes. No se detecta un
+cambio que conserve el tamaño y la fecha dentro de la misma ejecución.
 
 ## API
 
@@ -73,10 +116,10 @@ alguno aparece como `damaged`: no se usa, y se puede descargar de nuevo o retira
 | DELETE | /api/models/{id} | Retira el modelo |
 
 Los estados son `available`, `downloading`, `extracting`, `activating`, `cancelling`,
-`installed`, `damaged` y `removing`. Un fallo vuelve a `available` con el motivo en
-`error`. Se responde 409 si el modelo está en uso, tiene otra operación en curso o se
-está instalando una actualización; 404 si no existe o no está instalado, y 507 si no
-hay espacio.
+`installed`, `verifying`, `damaged` y `removing`. Un fallo vuelve a `available` con el
+motivo en `error`. Se responde 409 si el modelo está en uso, tiene otra operación en
+curso o se está instalando una actualización; 404 si no existe o no está instalado, y
+507 si no hay espacio.
 
 ## Usar un modelo desde Rust
 
@@ -87,7 +130,8 @@ let model = lease.path(models::TURBO_MODEL);
 drop(lease);
 ```
 
-Mientras exista el `Lease`, el modelo no se puede retirar, tampoco desde otro proceso.
+`acquire` espera a la comprobación del primer uso. Mientras exista el `Lease`, el modelo
+no se puede retirar, tampoco desde otro proceso.
 `ModelId::Base` siempre se obtiene. Las rutas de cada modelo son las constantes del
 inicio de `models.rs`.
 
@@ -95,8 +139,9 @@ inicio de `models.rs`.
 
 1. Actualizar en `models.rs` la dirección, el tamaño, la huella, los archivos y
    `version`, que da nombre a la carpeta. Cambiar `version` siempre que cambie un
-   archivo.
-2. Actualizar este documento, `TERCEROS.txt` y las licencias.
+   archivo y añadir la anterior a `previous`: si no, su carpeta no se borrará nunca.
+2. Actualizar este documento, `TERCEROS.txt` y las licencias. Si cambia el motor,
+   repetir la lista de bibliotecas de «Avisos del motor».
 3. Probar la extracción con los archivos descargados en una carpeta:
    `SUBTEXTO_PACKAGES=<carpeta> node scripts/cargo.cjs test -p subtexto-core published -- --ignored --nocapture`.
    Si la carpeta contiene `sample.wav` y `sample.json`, también transcribe la muestra

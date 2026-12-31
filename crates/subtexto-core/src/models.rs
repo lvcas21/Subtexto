@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -34,6 +34,8 @@ pub const PARAKEET_TOKENS: &str = "model/tokens.txt";
 const SPARE_BYTES: u64 = 100_000_000;
 const PARTIAL: &str = ".partial-";
 const REMOVED: &str = ".removed-";
+/// Tells the folders of those operations apart from any other with a similar name.
+const MARK: &str = ".subtexto";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -64,6 +66,8 @@ struct Package {
     name: &'static str,
     /// Names the installed folder: change it whenever any file changes.
     version: &'static str,
+    /// Versions of earlier releases of Subtexto, whose folders are replaced.
+    previous: &'static [&'static str],
     downloads: &'static [Download],
     licenses: &'static [License],
 }
@@ -91,6 +95,13 @@ struct Member {
     source: &'static str,
     target: &'static str,
     size: u64,
+    sha256: &'static str,
+}
+
+struct InstalledFile {
+    name: &'static str,
+    size: u64,
+    sha256: &'static str,
 }
 
 struct License {
@@ -127,6 +138,7 @@ static CATALOG: &[Package] = &[
         id: ModelId::Turbo,
         name: "Whisper Turbo",
         version: "5359861c-q5_0",
+        previous: &[],
         downloads: &[Download {
             url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
             hosts: HUGGING_FACE,
@@ -140,6 +152,7 @@ static CATALOG: &[Package] = &[
         id: ModelId::Parakeet,
         name: "Parakeet v3",
         version: "2.0.4-v3-int8",
+        previous: &[],
         downloads: &[
             Download {
                 url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts.tar.bz2",
@@ -153,16 +166,19 @@ static CATALOG: &[Package] = &[
                             source: "sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts/bin/sherpa-onnx-offline.exe",
                             target: PARAKEET_ENGINE,
                             size: 3_924_480,
+ sha256: "8baf09f5c71bf8b1b9553f65b81004cc2064101b617d9bc9f134932a0f80d64d",
                         },
                         Member {
                             source: "sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts/bin/onnxruntime.dll",
                             target: "engine/onnxruntime.dll",
                             size: 17_799_168,
+ sha256: "7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25",
                         },
                         Member {
                             source: "sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts/bin/onnxruntime_providers_shared.dll",
                             target: "engine/onnxruntime_providers_shared.dll",
                             size: 104_960,
+ sha256: "551d0e1fe4c227d8542314ba718d52f4379e0c7bfe729a37c59833a884e27b4d",
                         },
                     ],
                 },
@@ -179,36 +195,43 @@ static CATALOG: &[Package] = &[
                             source: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/encoder.int8.onnx",
                             target: PARAKEET_ENCODER,
                             size: 42_455_691,
+ sha256: "d3b34b1c10a55f1346d8d7d9ab20e162ecda65dc128c3eb46cc80580d5e126ec",
                         },
                         Member {
                             source: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/encoder.int8.weights",
                             target: "model/encoder.int8.weights",
                             size: 610_897_920,
+ sha256: "20ae5418d9d0a91e0ebe711d1c308dc01b63995aa7e46da42ab2b4e53106e98f",
                         },
                         Member {
                             source: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/decoder.int8.onnx",
                             target: PARAKEET_DECODER,
                             size: 11_845_274,
+ sha256: "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
                         },
                         Member {
                             source: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/joiner.int8.onnx",
                             target: PARAKEET_JOINER,
                             size: 6_355_277,
+ sha256: "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
                         },
                         Member {
                             source: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/tokens.txt",
                             target: PARAKEET_TOKENS,
                             size: 93_939,
+ sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
                         },
                         Member {
                             source: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/ort.config",
                             target: "model/ort.config",
                             size: 43,
+ sha256: "50e7833bd35c72db4196a611dfa432ad0446a7c2fa06dbaa93b6d4ae2c864b14",
                         },
                         Member {
                             source: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/README.md",
                             target: "model/README.md",
                             size: 7_693,
+ sha256: "e17f8ee93f912ce4c55258d89d2d224d2a4a1c725b0317b857aedbb5b0efa1a8",
                         },
                     ],
                 },
@@ -234,6 +257,12 @@ static CATALOG: &[Package] = &[
                 text: include_str!("../licenses/sherpa-onnx.txt"),
             },
             License {
+                name: "Avisos de terceros de sherpa-onnx",
+                url: "https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4/cmake",
+                file: "sherpa-onnx-third-party.txt",
+                text: include_str!("../licenses/sherpa-onnx-third-party.txt"),
+            },
+            License {
                 name: "MIT (ONNX Runtime)",
                 url: "https://github.com/microsoft/onnxruntime/blob/v1.28.2/LICENSE",
                 file: "onnxruntime.txt",
@@ -251,17 +280,30 @@ static CATALOG: &[Package] = &[
 
 impl Package {
     fn folder(&self) -> String {
-        format!("{}-{}", self.id.as_str(), self.version)
+        self.folder_of(self.version)
     }
 
-    fn files(&self) -> Vec<(&'static str, u64)> {
+    fn folder_of(&self, version: &str) -> String {
+        format!("{}-{version}", self.id.as_str())
+    }
+
+    fn files(&self) -> Vec<InstalledFile> {
         self.downloads
             .iter()
             .flat_map(|download| match download.content {
-                Content::File(name) => vec![(name, download.size)],
-                Content::TarBz2 { members, .. } => {
-                    members.iter().map(|m| (m.target, m.size)).collect()
-                }
+                Content::File(name) => vec![InstalledFile {
+                    name,
+                    size: download.size,
+                    sha256: download.sha256,
+                }],
+                Content::TarBz2 { members, .. } => members
+                    .iter()
+                    .map(|member| InstalledFile {
+                        name: member.target,
+                        size: member.size,
+                        sha256: member.sha256,
+                    })
+                    .collect(),
             })
             .collect()
     }
@@ -382,9 +424,17 @@ enum Phase {
     Removing,
 }
 
+/// Result of reading a whole package, valid while its files keep these dates.
+struct Check {
+    dates: Vec<SystemTime>,
+    intact: bool,
+}
+
 #[derive(Default)]
 struct Entry {
     phase: Phase,
+    check: Option<Check>,
+    verifying: bool,
     cancel: CancellationToken,
     downloaded: u64,
     unpacked: u64,
@@ -406,10 +456,7 @@ impl State {
     /// Reserves the package for an operation that changes its files.
     fn reserve(&mut self, id: ModelId, phase: Phase) -> Result<(), ModelError> {
         if self.paused {
-            return Err(ModelError::new(
-                Refusal::Busy,
-                "Se está instalando una actualización de Subtexto.",
-            ));
+            return Err(ModelError::new(Refusal::Busy, UPDATING));
         }
         let entry = self.entry(id);
         let message = match entry.phase {
@@ -428,6 +475,7 @@ impl State {
 }
 
 const IN_USE: &str = "Este modelo se está usando. Espera a que termine la transcripción.";
+const UPDATING: &str = "Se está instalando una actualización de Subtexto.";
 const OTHER_PROCESS: &str = "Otra ventana de Subtexto está usando o instalando este modelo.";
 
 #[derive(Debug, Serialize)]
@@ -443,8 +491,8 @@ pub struct ModelView {
     pub id: ModelId,
     pub name: &'static str,
     pub version: &'static str,
-    /// `installed`, `available`, `damaged`, `downloading`, `extracting`,
-    /// `activating`, `cancelling` or `removing`.
+    /// `installed`, `verifying`, `available`, `damaged`, `downloading`,
+    /// `extracting`, `activating`, `cancelling` or `removing`.
     pub state: &'static str,
     /// Part of the application: never downloaded nor removed.
     pub included: bool,
@@ -475,6 +523,8 @@ pub struct Models {
     catalog: &'static [Package],
     origin: Origin,
     state: Mutex<State>,
+    /// Held while reading a whole package. Never taken together with `state`.
+    checking: Mutex<()>,
 }
 
 impl Models {
@@ -497,6 +547,7 @@ impl Models {
             catalog,
             origin,
             state: Mutex::default(),
+            checking: Mutex::default(),
         });
         models.discard_leftovers();
         Ok(models)
@@ -522,27 +573,72 @@ impl Models {
         self.root.join(package.folder())
     }
 
-    fn installed(&self, package: &Package) -> bool {
+    /// Dates of the files, or `None` if any is missing or has another size.
+    fn dates(&self, package: &Package) -> Option<Vec<SystemTime>> {
         let target = self.target(package);
-        package.files().iter().all(|(name, size)| {
-            fs::metadata(target.join(name)).is_ok_and(|meta| meta.is_file() && meta.len() == *size)
-        })
+        let date = |file: &InstalledFile| {
+            let meta = fs::metadata(target.join(file.name)).ok()?;
+            (meta.is_file() && meta.len() == file.size)
+                .then(|| meta.modified().ok())
+                .flatten()
+        };
+        package.files().iter().map(date).collect()
     }
 
-    /// Folders of this package, whatever their version.
-    fn folders(&self, id: ModelId) -> Vec<PathBuf> {
-        let prefix = format!("{}-", id.as_str());
-        self.directories(|name| name.starts_with(&prefix))
+    /// The last check, if the files have not changed since.
+    fn known(&self, id: ModelId, dates: &[SystemTime]) -> Option<bool> {
+        let mut state = self.state();
+        let check = state.entry(id).check.as_ref()?;
+        (check.dates == dates).then_some(check.intact)
     }
 
-    fn directories(&self, accept: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+    /// Reads and compares every file the first time and whenever one changes.
+    /// It takes long: call it without `state` and keep the package reserved.
+    fn intact(&self, package: &Package, cancel: &CancellationToken) -> Result<bool> {
+        let _checking = self.checking.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(dates) = self.dates(package) else {
+            return Ok(false);
+        };
+        if let Some(intact) = self.known(package.id, &dates) {
+            return Ok(intact);
+        }
+        let target = self.target(package);
+        let mut intact = true;
+        for file in package.files() {
+            intact = intact && download::digest(&target.join(file.name), cancel)? == file.sha256;
+        }
+        intact = intact && self.dates(package).as_ref() == Some(&dates);
+        self.state().entry(package.id).check = Some(Check { dates, intact });
+        Ok(intact)
+    }
+
+    /// Existing folders of this package: the current one and those it replaces.
+    fn folders(&self, package: &Package) -> Vec<PathBuf> {
+        package
+            .previous
+            .iter()
+            .chain([&package.version])
+            .map(|version| self.root.join(package.folder_of(version)))
+            .filter(|folder| folder.is_dir())
+            .collect()
+    }
+
+    fn leftovers(&self, id: ModelId) -> Vec<PathBuf> {
+        let own = |name: &str| {
+            [PARTIAL, REMOVED].iter().any(|prefix| {
+                name.strip_prefix(prefix)
+                    .and_then(|rest| rest.strip_prefix(id.as_str()))
+                    .and_then(|rest| rest.strip_prefix('-'))
+                    .is_some_and(|rest| Uuid::parse_str(rest).is_ok())
+            })
+        };
         fs::read_dir(&self.root)
             .into_iter()
             .flatten()
             .flatten()
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .filter(|entry| entry.file_name().to_str().is_some_and(&accept))
+            .filter(|entry| entry.file_name().to_str().is_some_and(own))
             .map(|entry| entry.path())
+            .filter(|folder| folder.join(MARK).is_file())
             .collect()
     }
 
@@ -555,20 +651,13 @@ impl Models {
     /// The lock tells it apart from one that another process is still running.
     fn discard_leftovers(&self) {
         for package in self.catalog {
-            let leftovers = self.directories(|name| {
-                [PARTIAL, REMOVED].iter().any(|prefix| {
-                    name.strip_prefix(prefix)
-                        .and_then(|rest| rest.strip_prefix(package.id.as_str()))
-                        .and_then(|rest| rest.strip_prefix('-'))
-                        .is_some_and(|rest| Uuid::parse_str(rest).is_ok())
-                })
-            });
+            let leftovers = self.leftovers(package.id);
             if leftovers.is_empty() {
                 continue;
             }
             if let Ok(Some(_lock)) = FileLock::exclusive(&self.lock_path(package.id)) {
                 for folder in leftovers {
-                    let _ = fs::remove_dir_all(folder);
+                    let _ = delete_marked(&folder);
                 }
             }
         }
@@ -606,11 +695,12 @@ impl Models {
             error: None,
         }];
         for package in self.catalog {
-            let (phase, downloaded_bytes, unpacked_bytes, error, in_use) = {
+            let (phase, verifying, downloaded_bytes, unpacked_bytes, error, in_use) = {
                 let mut state = self.state();
                 let entry = state.entry(package.id);
                 (
                     entry.phase,
+                    entry.verifying,
                     entry.downloaded,
                     entry.unpacked,
                     entry.error.clone(),
@@ -623,9 +713,12 @@ impl Models {
                 Phase::Activating => "activating",
                 Phase::Cancelling => "cancelling",
                 Phase::Removing => "removing",
-                Phase::Idle if self.installed(package) => "installed",
-                Phase::Idle if self.target(package).exists() => "damaged",
-                Phase::Idle => "available",
+                Phase::Idle if verifying => "verifying",
+                Phase::Idle => match self.dates(package) {
+                    Some(dates) if self.known(package.id, &dates) != Some(false) => "installed",
+                    None if !self.target(package).exists() => "available",
+                    _ => "damaged",
+                },
             };
             views.push(ModelView {
                 id: package.id,
@@ -638,7 +731,7 @@ impl Models {
                 downloaded_bytes,
                 unpack_bytes: package.unpack_bytes(),
                 unpacked_bytes,
-                installed_bytes: self.folders(package.id).iter().map(|f| size_of(f)).sum(),
+                installed_bytes: self.folders(package).iter().map(|f| size_of(f)).sum(),
                 required_bytes: package.required_bytes(),
                 licenses: license_views(package.licenses),
                 error,
@@ -674,7 +767,7 @@ impl Models {
                 entry.downloaded = 0;
                 entry.unpacked = 0;
             }
-            match models.prepare(package) {
+            match models.prepare(package, &cancel) {
                 Ok((lock, staging)) => {
                     tokio::spawn(models.clone().run(package, staging, cancel, lock));
                     Ok(())
@@ -688,9 +781,17 @@ impl Models {
         .await
     }
 
-    fn prepare(&self, package: &'static Package) -> Result<(FileLock, PathBuf), ModelError> {
+    fn prepare(
+        &self,
+        package: &'static Package,
+        cancel: &CancellationToken,
+    ) -> Result<(FileLock, PathBuf), ModelError> {
         let lock = self.lock(package.id)?;
-        if self.installed(package) {
+        // An altered package can be downloaded again even if nobody has used it yet.
+        if self
+            .intact(package, cancel)
+            .map_err(|error| ModelError::failed(&error))?
+        {
             return Err(ModelError::new(
                 Refusal::Busy,
                 "Este modelo ya está instalado.",
@@ -713,6 +814,10 @@ impl Models {
         }
         let staging = self.sibling(PARTIAL, package.id);
         fs::create_dir(&staging)?;
+        if let Err(error) = fs::write(staging.join(MARK), "") {
+            let _ = fs::remove_dir(&staging);
+            return Err(error.into());
+        }
         Ok((lock, staging))
     }
 
@@ -734,9 +839,8 @@ impl Models {
         let _ = self
             .blocking(move |models| {
                 if result.is_ok() {
-                    // Versions installed by a previous Subtexto.
                     let target = models.target(package);
-                    for folder in models.folders(package.id) {
+                    for folder in models.folders(package) {
                         if folder != target {
                             let _ = models.discard(package.id, &folder);
                         }
@@ -747,6 +851,7 @@ impl Models {
                 let mut state = models.state();
                 let entry = state.entry(package.id);
                 entry.phase = Phase::Idle;
+                entry.check = None;
                 entry.error = match result {
                     Err(error) if !cancel.is_cancelled() => Some(describe(&error)),
                     _ => None,
@@ -861,19 +966,19 @@ impl Models {
     }
 
     pub async fn remove(self: &Arc<Self>, id: ModelId) -> Result<(), ModelError> {
-        self.package(id)?;
+        let package = self.package(id)?;
         self.blocking(move |models| {
             models.state().reserve(id, Phase::Removing)?;
-            let result = models.remove_reserved(id);
+            let result = models.remove_reserved(package);
             models.state().entry(id).phase = Phase::Idle;
             result
         })
         .await
     }
 
-    fn remove_reserved(&self, id: ModelId) -> Result<(), ModelError> {
-        let _lock = self.lock(id)?;
-        let folders = self.folders(id);
+    fn remove_reserved(&self, package: &Package) -> Result<(), ModelError> {
+        let _lock = self.lock(package.id)?;
+        let folders = self.folders(package);
         if folders.is_empty() {
             return Err(ModelError::new(
                 Refusal::Missing,
@@ -881,7 +986,7 @@ impl Models {
             ));
         }
         for folder in folders {
-            self.discard(id, &folder)?;
+            self.discard(package.id, &folder)?;
         }
         Ok(())
     }
@@ -889,6 +994,7 @@ impl Models {
     /// Renaming first makes the removal complete even if deleting is interrupted.
     fn discard(&self, id: ModelId, folder: &Path) -> Result<(), ModelError> {
         let removed = self.sibling(REMOVED, id);
+        fs::write(folder.join(MARK), "")?;
         fs::rename(folder, &removed).map_err(|error| match error.kind() {
             io::ErrorKind::PermissionDenied => ModelError::new(
                 Refusal::Busy,
@@ -902,6 +1008,7 @@ impl Models {
 
     /// Keeps an installed package in place while it is being used. Hold the lease
     /// until the process that reads its files has ended, also when cancelling it.
+    /// The first use in each run, or after a change, waits until the files are checked.
     pub async fn acquire(self: &Arc<Self>, id: ModelId) -> Result<Lease, ModelError> {
         if id == ModelId::Base {
             return Ok(Lease {
@@ -911,46 +1018,88 @@ impl Models {
         }
         let package = self.package(id)?;
         self.blocking(move |models| {
-            let mut state = models.state();
-            let entry = state.entry(id);
-            if entry.phase != Phase::Idle {
-                return Err(ModelError::new(
-                    Refusal::Busy,
-                    "Este modelo se está instalando o retirando.",
-                ));
-            }
-            let lock = FileLock::shared(&models.lock_path(id))?
-                .ok_or_else(|| ModelError::new(Refusal::Busy, OTHER_PROCESS))?;
-            if !models.installed(package) {
-                return Err(ModelError::new(
-                    Refusal::Missing,
-                    format!(
-                        "{} no está instalado. Descárgalo o usa Whisper Base.",
-                        package.name
-                    ),
-                ));
-            }
-            entry.uses += 1;
-            Ok(Lease {
-                root: models.target(package),
-                usage: Some(Usage {
+            let usage = {
+                let mut state = models.state();
+                if state.paused {
+                    return Err(ModelError::new(Refusal::Busy, UPDATING));
+                }
+                let entry = state.entry(id);
+                if entry.phase != Phase::Idle {
+                    return Err(ModelError::new(
+                        Refusal::Busy,
+                        "Este modelo se está instalando o retirando.",
+                    ));
+                }
+                let lock = FileLock::shared(&models.lock_path(id))?
+                    .ok_or_else(|| ModelError::new(Refusal::Busy, OTHER_PROCESS))?;
+                entry.uses += 1;
+                Usage {
                     models: models.clone(),
                     id,
                     _lock: lock,
-                }),
+                }
+            };
+            // The use already protects the files, so `state` stays free meanwhile.
+            models.verify(package)?;
+            Ok(Lease {
+                root: models.target(package),
+                usage: Some(usage),
             })
         })
         .await
     }
 
-    /// Prevents downloads and removals while an application update is installed.
-    pub fn pause(self: &Arc<Self>) -> Result<Pause> {
-        let mut state = self.state();
-        if state.entries.values().any(|e| e.phase != Phase::Idle) {
-            anyhow::bail!("Hay un modelo descargándose o retirándose. Espera a que termine o cancela la descarga antes de instalar.")
+    fn verify(&self, package: &Package) -> Result<(), ModelError> {
+        let refuse = |problem: &str| {
+            let name = package.name;
+            Err(ModelError::new(
+                Refusal::Missing,
+                format!("{name} {problem} o usa Whisper Base."),
+            ))
+        };
+        let Some(dates) = self.dates(package) else {
+            return refuse("no está instalado o está incompleto. Descárgalo");
+        };
+        let intact = match self.known(package.id, &dates) {
+            Some(intact) => intact,
+            None => {
+                self.state().entry(package.id).verifying = true;
+                let result = self.intact(package, &self.shutdown);
+                self.state().entry(package.id).verifying = false;
+                result.map_err(|error| ModelError::failed(&error))?
+            }
+        };
+        if intact {
+            Ok(())
+        } else {
+            refuse("está dañado. Descárgalo de nuevo")
         }
-        state.paused = true;
-        Ok(Pause(self.clone()))
+    }
+
+    /// Prevents downloads, removals and uses, also from other processes, while an
+    /// application update is installed.
+    pub async fn pause(self: &Arc<Self>) -> Result<Pause, ModelError> {
+        self.blocking(|models| {
+            {
+                let mut state = models.state();
+                if state.entries.values().any(|e| e.phase != Phase::Idle) {
+                    return Err(ModelError::new(
+                        Refusal::Busy,
+                        "Hay un modelo descargándose o retirándose. Espera a que termine o cancela la descarga antes de instalar.",
+                    ));
+                }
+                state.paused = true;
+            }
+            let mut pause = Pause {
+                models: models.clone(),
+                locks: Vec::new(),
+            };
+            for package in models.catalog {
+                pause.locks.push(models.lock(package.id)?);
+            }
+            Ok(pause)
+        })
+        .await
     }
 }
 
@@ -983,10 +1132,14 @@ impl Drop for Usage {
     }
 }
 
-pub struct Pause(Arc<Models>);
+pub struct Pause {
+    models: Arc<Models>,
+    locks: Vec<FileLock>,
+}
 impl Drop for Pause {
     fn drop(&mut self) {
-        self.0.state().paused = false;
+        self.locks.clear();
+        self.models.state().paused = false;
     }
 }
 
@@ -1041,10 +1194,26 @@ fn license_views(licenses: &[License]) -> Vec<LicenseView> {
         .collect()
 }
 
+/// Deletes the mark last, so that a later startup can finish an interrupted deletion.
+fn delete_marked(folder: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_name() == MARK {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    fs::remove_dir_all(folder)
+}
+
 /// What cannot be deleted now is deleted by a later startup.
 fn remove_folder(folder: &Path) {
     for _ in 0..10 {
-        match fs::remove_dir_all(folder) {
+        match delete_marked(folder) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
                 thread::sleep(Duration::from_millis(100));
             }

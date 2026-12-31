@@ -80,6 +80,7 @@ fn package(id: ModelId, version: &'static str, downloads: Vec<Download>) -> Pack
         id,
         name: "Modelo de prueba",
         version,
+        previous: &["0"],
         downloads: downloads.leak(),
         licenses: &[License {
             name: "MIT",
@@ -230,18 +231,21 @@ fn tar_package(site: &Site, body: &[u8]) -> Package {
         vec![Download {
             content: Content::TarBz2 {
                 unpacked_limit: 20_000,
-                members: &[
+                members: vec![
                     Member {
                         source: "p/engine.exe",
                         target: PARAKEET_ENGINE,
                         size: 5,
+                        sha256: sha256(b"motor"),
                     },
                     Member {
                         source: "p/tokens.txt",
                         target: PARAKEET_TOKENS,
                         size: 6,
+                        sha256: sha256(b"tokens"),
                     },
-                ],
+                ]
+                .leak(),
             },
             ..file(site, body)
         }],
@@ -257,8 +261,9 @@ fn the_catalogue_is_pinned_and_consistent() {
             assert!(download.url.starts_with("https://"));
             assert_eq!(download.sha256.len(), 64);
         }
-        for (name, size) in package.files() {
-            assert!(size > 0 && name.split('/').all(archive_safe), "{name}");
+        for file in package.files() {
+            assert!(file.name.split('/').all(archive_safe), "{}", file.name);
+            assert!(file.size > 0 && file.sha256.len() == 64, "{}", file.name);
         }
         for license in package.licenses {
             assert!(license.text.len() > 100, "{}", license.name);
@@ -267,6 +272,34 @@ fn the_catalogue_is_pinned_and_consistent() {
     let bytes = |index: usize| CATALOG[index].download_bytes();
     assert_eq!((bytes(0), bytes(1)), (574_041_195, 520_568_106));
     assert!(Origin::official().https_only);
+}
+
+/// Libraries linked into the engine according to its build files (docs/MODELS.md).
+#[test]
+fn the_engine_keeps_the_notices_of_its_libraries() {
+    let parakeet = CATALOG.iter().find(|p| p.id == ModelId::Parakeet).unwrap();
+    let texts: String = parakeet.licenses.iter().map(|l| l.text).collect();
+    for notice in [
+        "Public Software Group e. V.",
+        "1991-2007 Unicode, Inc.",
+        "Mark Borgerding",
+        "Niels Lohmann",
+        "Christoph Dalitz",
+        "Susumu Yata",
+        "Jakob Progsch",
+        "LLVM Team",
+        "Copyright 2005-2026 Google LLC.",
+        "Mozilla Public License Version 2.0",
+        "eigen-5.0.1.tar.gz",
+        "kaldi-native-fbank 1.23.3",
+        "kaldi-decoder 0.6.5",
+        "kaldi-hmm-gmm 1.4.0",
+        "kaldi_native_io 1.23.2",
+        "kaldifst 1.9.2",
+        "simple-sentencepiece 0.7",
+    ] {
+        assert!(texts.contains(notice), "{notice}");
+    }
 }
 
 fn archive_safe(name: &str) -> bool {
@@ -279,9 +312,12 @@ async fn installs_reports_and_survives_a_restart() {
     let site = site(vec![Answer::Whole(body.clone())]).await;
     let setup = Setup::new(package(ModelId::Turbo, "2", vec![file(&site, &body)]));
     // A version from an earlier application, replaced by the new one.
-    let old = setup.root().join("turbo-1");
+    let old = setup.root().join("turbo-0");
     fs::create_dir_all(&old).unwrap();
     fs::write(old.join(TURBO_MODEL), "antiguo").unwrap();
+    let foreign = setup.root().join("turbo-respaldo").join("notas.txt");
+    fs::create_dir_all(foreign.parent().unwrap()).unwrap();
+    fs::write(&foreign, "notas").unwrap();
     let models = setup.open();
     let before = view(&models, ModelId::Turbo).await;
     assert_eq!((before.state, before.installed_bytes), ("available", 7));
@@ -291,7 +327,7 @@ async fn installs_reports_and_survives_a_restart() {
     assert_eq!(after.downloaded_bytes, 3_000_000);
     assert_eq!(after.installed_bytes, 3_000_008);
     assert_eq!(fs::read(setup.model()).unwrap(), body);
-    assert_eq!(setup.folders(), ["turbo-2"]);
+    assert_eq!(setup.folders(), ["turbo-2", "turbo-respaldo"]);
     let again = models.start(ModelId::Turbo).await.unwrap_err();
     assert_eq!(again.reason, Refusal::Busy);
     assert!(!models.cancel(ModelId::Turbo));
@@ -310,6 +346,9 @@ async fn installs_reports_and_survives_a_restart() {
     let models = setup.open();
     assert_eq!(view(&models, ModelId::Turbo).await.state, "installed");
     assert_eq!(site.requests.lock().unwrap().len(), 1);
+    models.remove(ModelId::Turbo).await.unwrap();
+    assert_eq!(setup.folders(), ["turbo-respaldo"]);
+    assert_eq!(fs::read(foreign).unwrap(), b"notas");
 }
 
 #[tokio::test]
@@ -392,7 +431,7 @@ async fn cancels_once_and_starts_again_from_zero() {
     let (first, second) = tokio::join!(models.start(ModelId::Turbo), models.start(ModelId::Turbo));
     assert_eq!(first.is_ok() as u8 + second.is_ok() as u8, 1);
     until(&models, ModelId::Turbo, |v| v.downloaded_bytes == 100_000).await;
-    let update = models.pause().err().unwrap().to_string();
+    let update = models.pause().await.err().unwrap().to_string();
     assert!(update.contains("cancela la descarga"));
     let removal = models.remove(ModelId::Turbo).await.unwrap_err();
     assert_eq!(removal.reason, Refusal::Busy);
@@ -516,6 +555,7 @@ async fn cancels_while_extracting() {
         source: "p/engine.exe",
         target: "engine.exe",
         size: 5,
+        sha256: "",
     }];
     let result = archive::extract(
         &path,
@@ -568,8 +608,10 @@ async fn startup_removes_only_its_own_leftovers() {
         format!(".partial-turbo-{id}"),
         format!(".removed-turbo-{id}"),
     ];
+    // The second one has the exact name of a leftover, but not its mark.
     let foreign = [
         ".partial-turbo-notas".to_owned(),
+        format!(".removed-turbo-{}", Uuid::new_v4()),
         format!(".partial-otro-{id}"),
         "mis modelos".into(),
         "turbo-1".into(),
@@ -577,6 +619,9 @@ async fn startup_removes_only_its_own_leftovers() {
     for name in own.iter().chain(&foreign) {
         fs::create_dir_all(setup.root().join(name)).unwrap();
         fs::write(setup.root().join(name).join("0.download"), "x").unwrap();
+    }
+    for name in &own {
+        fs::write(setup.root().join(name).join(MARK), "").unwrap();
     }
     let models = setup.open();
     let mut left = setup.folders();
@@ -617,12 +662,83 @@ async fn a_model_in_use_stays_until_every_lease_ends() {
 }
 
 #[tokio::test]
+async fn altered_files_of_the_same_size_are_never_used_and_can_be_replaced() {
+    let body = b"modelo".to_vec();
+    let site = site(vec![Answer::Whole(body.clone())]).await;
+    let setup = Setup::new(package(ModelId::Turbo, "1", vec![file(&site, &body)]));
+    let models = setup.open();
+    attempt(&models, ModelId::Turbo).await;
+    drop(models.acquire(ModelId::Turbo).await.unwrap());
+
+    let change = |content: &str, date: SystemTime| {
+        fs::write(setup.model(), content).unwrap();
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(setup.model())
+            .unwrap();
+        file.set_modified(date).unwrap();
+    };
+    let checked = fs::metadata(setup.model()).unwrap().modified().unwrap();
+    // The same date proves that a later use does not read the file again.
+    change("MODELO", checked);
+    drop(models.acquire(ModelId::Turbo).await.unwrap());
+    change("MODELO", checked + Duration::from_secs(5));
+    let refused = models.acquire(ModelId::Turbo).await.err().unwrap();
+    assert_eq!(refused.reason, Refusal::Missing);
+    assert!(refused.message.contains("dañado"));
+    let damaged = view(&models, ModelId::Turbo).await;
+    assert_eq!((damaged.state, damaged.in_use), ("damaged", false));
+    assert_eq!(attempt(&models, ModelId::Turbo).await.state, "installed");
+    drop(models.acquire(ModelId::Turbo).await.unwrap());
+
+    // Altered between two runs: neither a use nor a new download trusts it.
+    change("MODELO", checked);
+    let models = setup.open();
+    assert!(models.acquire(ModelId::Turbo).await.is_err());
+    let models = setup.open();
+    assert_eq!(attempt(&models, ModelId::Turbo).await.state, "installed");
+    assert_eq!(fs::read(setup.model()).unwrap(), body);
+}
+
+#[tokio::test]
+async fn checking_a_package_does_not_block_the_rest() {
+    let body = b"modelo".to_vec();
+    let site = site(vec![Answer::Whole(body.clone())]).await;
+    let setup = Setup::new(package(ModelId::Turbo, "1", vec![file(&site, &body)]));
+    let models = setup.open();
+    attempt(&models, ModelId::Turbo).await;
+    let (started, release) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+    let slow = std::thread::spawn({
+        let models = models.clone();
+        move || {
+            let _checking = models.checking.lock().unwrap();
+            started.0.send(()).unwrap();
+            release.1.recv().unwrap();
+        }
+    });
+    started.1.recv().unwrap();
+    let use_it = tokio::spawn({
+        let models = models.clone();
+        async move { models.acquire(ModelId::Turbo).await }
+    });
+    until(&models, ModelId::Turbo, |view| view.state == "verifying").await;
+    let refused = models.remove(ModelId::Turbo).await.unwrap_err();
+    assert_eq!(refused.reason, Refusal::Busy);
+    release.0.send(()).unwrap();
+    slow.join().unwrap();
+    let lease = use_it.await.unwrap().unwrap();
+    let used = view(&models, ModelId::Turbo).await;
+    assert_eq!((used.state, used.in_use), ("installed", true));
+    drop(lease);
+}
+
+#[tokio::test]
 async fn an_update_blocks_changes_until_it_ends() {
     let body = b"modelo".to_vec();
     let site = site(vec![Answer::Whole(body.clone())]).await;
     let setup = Setup::new(package(ModelId::Turbo, "1", vec![file(&site, &body)]));
     let models = setup.open();
-    let pause = models.pause().unwrap();
+    let pause = models.pause().await.unwrap();
     for refused in [
         models.start(ModelId::Turbo).await,
         models.remove(ModelId::Turbo).await,
@@ -661,6 +777,19 @@ async fn processes_sharing_the_folder_do_not_interfere() {
     let refused = second.remove(ModelId::Turbo).await.unwrap_err();
     assert_eq!(refused.message, OTHER_PROCESS);
     drop(lease);
+
+    // An update also reaches the other process, and waits for its use.
+    let lease = first.acquire(ModelId::Turbo).await.unwrap();
+    assert_eq!(second.pause().await.err().unwrap().message, OTHER_PROCESS);
+    drop(lease);
+    let pause = first.pause().await.unwrap();
+    for refused in [
+        second.remove(ModelId::Turbo).await.err(),
+        second.acquire(ModelId::Turbo).await.err(),
+    ] {
+        assert_eq!(refused.unwrap().message, OTHER_PROCESS);
+    }
+    drop(pause);
     second.remove(ModelId::Turbo).await.unwrap();
     assert_eq!(view(&first, ModelId::Turbo).await.state, "available");
 }
@@ -762,6 +891,15 @@ async fn published_packages_install_from_local_files() {
         let result = view(&models, published.id).await;
         println!("{:.1?} {result:#?}", started.elapsed());
         assert_eq!(result.state, "installed");
+        for name in ["first", "second"] {
+            let started = std::time::Instant::now();
+            drop(models.acquire(published.id).await.unwrap());
+            println!(
+                "{name} use of {:?}: {:.1?}",
+                published.id,
+                started.elapsed()
+            );
+        }
         if published.id == ModelId::Parakeet {
             let lease = models.acquire(ModelId::Parakeet).await.unwrap();
             let help = engine(&lease, &["--help".into()]);
