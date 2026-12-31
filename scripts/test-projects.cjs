@@ -202,13 +202,26 @@ async function views(file){
   page.once('dialog',dialog=>dialog.dismiss());await openCard(page,d);await $('task-retry').waitFor({state:'visible'});
 
   let stopped=false;
-  await page.route('**/api/projects/*/export',route=>route.fulfill({json:{id:'mp4'}}));
+  // Measuring the lines, before anything is sent, already holds the editor. A failure releases it.
+  let exports=0;await page.route('**/api/projects/*/export',route=>{exports++;return route.fulfill(exports===1?{status:500,json:{error:'Fallo al exportar.'}}:{json:{id:'mp4'}});});
+  await page.evaluate(()=>{const load=document.fonts.load.bind(document.fonts);const gate=new Promise(resolve=>{window.measure=resolve;});document.fonts.load=async(...args)=>{window.measuring=true;await gate;return load(...args);};});
+  const current=()=>page.evaluate(()=>document.getElementById('save-status').dataset.projectId),exported=await current(),total=(await json('/api/library')).length;
+  await $('export-button').click();await $('export-confirm').click();await page.waitForFunction(()=>window.measuring);
+  for(const id of ['projects-button','export-button','export-confirm'])assert(await $(id).isDisabled(),id);
+  await page.evaluate(()=>{document.querySelector('.brand').click();document.getElementById('export-confirm').click();for(const button of document.querySelectorAll('.library-project [data-action="Abrir"]')){button.disabled=false;button.click();}});
+  await $('video-input').setInputFiles({name:'Otro.mp4',mimeType:'video/mp4',buffer:Buffer.from('video')});
+  await page.waitForFunction(()=>document.getElementById('toast').textContent.startsWith('Espera a que termine la operación en curso'));
+  await page.keyboard.press('Escape');assert(await $('export-dialog').isVisible());assert(await $('workspace').isVisible());
+  assert.equal(await current(),exported);assert.equal((await json('/api/library')).length,total);assert.equal(exports,0);
+  await page.evaluate(()=>window.measure());await $('export-error').waitFor({state:'visible'});assert.equal(exports,1);
+  for(const id of ['projects-button','export-button','export-confirm'])assert(await $(id).isEnabled(),id);
+  await $('export-cancel').click();await $('export-dialog').waitFor({state:'hidden'});
   await page.route('**/api/jobs/mp4',route=>{if(route.request().method()==='DELETE')stopped=true;return route.fulfill({json:{state:stopped?'cancelled':'running',label:'Creando el MP4…',progress:20}});});
   await $('export-button').click();await $('export-confirm').click();await page.waitForFunction(()=>document.getElementById('export-status').textContent==='Creando el MP4…');
   await page.keyboard.press('Escape');assert(await $('export-dialog').isVisible());assert(await $('projects-button').isDisabled());
   await $('export-cancel').click();await $('export-dialog').waitFor({state:'hidden'});assert(await $('workspace').isVisible());assert(await $('projects-button').isEnabled());
   assert.deepEqual(errors,[]);
-  console.log('PASS: la exportación se queda en su diálogo hasta cancelar');
+  console.log('PASS: la exportación se queda en su diálogo, también al medir las líneas, hasta fallar o cancelar');
 }
 
 // Nothing that replaces a document, its revision or its draft may drop data.

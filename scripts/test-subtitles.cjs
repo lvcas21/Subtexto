@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const { chromium } = require('playwright');
-const { root, serverBinary, browserOptions, mediaBinary, captureFailure } = require('./test-runtime.cjs');
+const { root, serverBinary, browserOptions, mediaBinary, captureFailure, enterEditor } = require('./test-runtime.cjs');
 const output = path.join(root, 'test-output', 'subtitles-' + Date.now());
 fs.mkdirSync(output, { recursive: true });
 const ffmpeg = mediaBinary('ffmpeg');
@@ -82,7 +82,7 @@ async function open(origin, browser, video) {
   page.on('pageerror', error => { throw error; });
   const file = path.join(output, video.name + '.mp4');
   execFileSync(ffmpeg, ['-v', 'error', '-nostdin', '-y', '-f', 'lavfi', '-i', `color=c=0x808080:s=${video.width}x${video.height}:r=5:d=2`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', file], { windowsHide: true });
-  await page.goto(origin); await page.waitForFunction(() => Boolean(document.getElementById('save-status').dataset.projectId));
+  await page.goto(origin); await enterEditor(page); await page.waitForFunction(() => Boolean(document.getElementById('save-status').dataset.projectId));
   await page.locator('#video-input').setInputFiles(file);
   await page.waitForFunction(ratio => document.getElementById('video-ratio').textContent === ratio, video.width > video.height ? '16:9' : '9:16');
   await page.locator('#transcript-tab').click(); await page.locator('#add-caption').click();
@@ -143,8 +143,11 @@ let browser;
 async function main() {
   const origin = await ready;
   browser = await chromium.launch(browserOptions);
-  const rows = (await Promise.all(VIDEOS.map(async video => {
-    const page = await open(origin, browser, video), rows = [];
+  // One after the other: the second page finds the project of the first one to continue.
+  const pages = [];
+  for (const video of VIDEOS) pages.push(await open(origin, browser, video));
+  const rows = (await Promise.all(VIDEOS.map(async (video, index) => {
+    const page = pages[index], rows = [];
     for (const font of fonts) rows.push(await compare(page, video, font));
     for (const [preset, mode] of [['classic', 'phrase'], ['classic', 'karaoke'], ['box', 'karaoke'], ['box', 'word']]) rows.push(await compare(page, video, 'poppins', { preset, mode, name: `poppins-${preset}-${mode}` }));
     rows.push(await compare(page, video, 'poppins', { text: 'Primera línea\n\n  Tercera   línea', name: 'poppins-línea-vacía' }));
