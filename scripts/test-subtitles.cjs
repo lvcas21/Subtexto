@@ -148,7 +148,8 @@ async function main() {
     for (const font of fonts) rows.push(await compare(page, video, font));
     for (const [preset, mode] of [['classic', 'phrase'], ['classic', 'karaoke'], ['box', 'karaoke'], ['box', 'word']]) rows.push(await compare(page, video, 'poppins', { preset, mode, name: `poppins-${preset}-${mode}` }));
     rows.push(await compare(page, video, 'poppins', { text: 'Primera línea\n\n  Tercera   línea', name: 'poppins-línea-vacía' }));
-    rows.push(await compare(page, video, 'arial', { text: 'Uno\u00a0\u00a0\u00a0\u00a0dos \u2003tres', name: 'espacios-visibles' }));
+    // Bebas Neue is bundled and has the glyphs of both spaces, U+00A0 and U+2003.
+    rows.push(await compare(page, video, 'bebasneue', { text: 'Uno\u00a0\u00a0\u00a0\u00a0dos \u2003tres', name: 'espacios-visibles' }));
     return rows;
   }))).flat();
   console.table(rows);
