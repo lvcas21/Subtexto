@@ -5,7 +5,7 @@ const http=require('node:http');
 const path=require('node:path');
 const {spawn,execFileSync}=require('node:child_process');
 const {chromium}=require('playwright');
-const {root,serverBinary,browserOptions,mediaBinary,captureFailure}=require('./test-runtime.cjs');
+const {root,serverBinary,browserOptions,mediaBinary,captureFailure,enterEditor,enterProjects}=require('./test-runtime.cjs');
 const output=path.join(root,'test-output','progress-'+Date.now());
 fs.mkdirSync(output,{recursive:true});
 const child=spawn(serverBinary,[],{cwd:root,windowsHide:true,env:{...process.env,PORT:'0',SUBTEXTO_DATA:output,SUBTEXTO_EXIT_ON_STDIN_CLOSE:'1'},stdio:['pipe','pipe','pipe']});
@@ -34,7 +34,7 @@ async function main(){
   let posts=0;page.on('request',request=>{if(request.method()==='POST'&&request.url().includes('/api/projects?'))posts++;});
   const $=id=>page.locator('#'+id);
   const opened=()=>page.evaluate(()=>document.getElementById('save-status').dataset.projectId);
-  const ready=()=>page.waitForFunction(()=>Boolean(document.getElementById('save-status').dataset.projectId));
+  const ready=()=>enterEditor(page);
   const choose=file=>$('video-input').setInputFiles(file);
   const idle=()=>page.waitForFunction(()=>!document.getElementById('import-button').disabled);
   const stage=text=>page.waitForFunction(text=>document.getElementById('activity-stage').textContent.includes(text),text);
@@ -71,7 +71,12 @@ async function main(){
   assert(await $('activity').isHidden());assert((await $('toast').innerText()).includes('cancelada'));
   assert.equal(await page.evaluate(()=>document.activeElement.id),'import-button');
   assert.equal(await opened(),current);await until(()=>folders()===kept,'limpiar la importación cancelada');
-  await choose(convert);await stage('Convirtiendo');await page.reload();await ready();
+  await choose(convert);await stage('Convirtiendo');
+  // The import stays where it started, and says why.
+  assert(await $('projects-button').isDisabled());assert((await $('projects-button').getAttribute('title')).includes('importación'));
+  await page.locator('.brand').click();assert(await $('workspace').isVisible());
+  await page.waitForFunction(()=>document.getElementById('toast').textContent.includes('cancélala'));
+  await page.reload();await ready();
   await until(()=>folders()===kept,'limpiar la importación abandonada');
   // Another transfer keeps the server busy, so this import is still waiting.
   const busy=http.request(origin+'/api/projects?name=lento.mp4',{method:'POST',headers:{'Content-Type':'application/octet-stream','Content-Length':1000000}});
@@ -95,21 +100,22 @@ async function main(){
   console.log('PASS: los errores permanecen visibles y reintentar no repite una importación terminada');
 
   const second=await opened();
-  await page.route('**/api/library',async route=>{await new Promise(r=>setTimeout(r,500));await route.fulfill({status:500,json:{error:'Biblioteca de prueba.'}});});
-  await $('projects-button').click();
-  assert.equal(await $('library-status').innerText(),'Cargando proyectos…');assert.equal(await $('project-library').getAttribute('aria-busy'),'true');
+  let failing=true;
+  await page.route('**/api/library',async route=>{await new Promise(r=>setTimeout(r,500));if(failing)await route.fulfill({status:500,json:{error:'Biblioteca de prueba.'}});else await route.continue();});
+  await page.reload();
+  await page.waitForFunction(()=>document.getElementById('library-status').textContent==='Cargando proyectos…');assert.equal(await $('project-library').getAttribute('aria-busy'),'true');
   await page.waitForFunction(()=>document.getElementById('library-status').textContent==='Biblioteca de prueba.');
-  await page.unroute('**/api/library');await $('project-library').getByRole('button',{name:'Reintentar'}).click();
-  await $('project-library').locator('.library-project').first().waitFor();await page.waitForFunction(()=>!document.getElementById('library-status').textContent);
-  // The periodic refresh also clears the error of the load it recovers from.
-  await $('projects-dialog').getByRole('button',{name:'Cerrar biblioteca'}).click();
-  let failing=true;await page.route('**/api/library',route=>failing?route.fulfill({status:500,json:{error:'Biblioteca de prueba.'}}):route.continue());
-  await $('projects-button').click();await page.waitForFunction(()=>document.getElementById('library-status').textContent==='Biblioteca de prueba.');
-  failing=false;await page.waitForFunction(()=>!document.getElementById('library-status').textContent,null,{timeout:7000}).then(()=>true,()=>false).then(ok=>assert(ok,'error de biblioteca tras la recarga automática'));
+  await page.screenshot({path:path.join(output,'biblioteca-error.png')});
+  failing=false;await $('project-library').getByRole('button',{name:'Reintentar'}).click();
+  await page.locator('.library-project').first().waitFor();await page.waitForFunction(()=>!document.getElementById('library-status').textContent);
+  // The periodic refresh keeps the list when it fails and clears its own error.
+  failing=true;await page.waitForFunction(()=>document.getElementById('library-status').textContent==='Biblioteca de prueba.',null,{timeout:8000});
+  assert(await page.locator('.library-project').count()>0);
+  failing=false;await page.waitForFunction(()=>!document.getElementById('library-status').textContent,null,{timeout:8000});
   await page.unroute('**/api/library');
   const row=await json('/api/projects/'+second+'/editor');
-  const card=page.locator('.library-project[data-project-id="'+row.projectId+'"]');
-  await card.waitFor();
+  const cardOf=id=>page.locator('.library-project[data-project-id="'+id+'"]');
+  const card=cardOf(row.projectId);
   // A dismissed file dialog must not leave its project as the target of a drop.
   page.once('dialog',dialog=>dialog.accept());
   const chooser=page.waitForEvent('filechooser');await card.getByRole('button',{name:'Reemplazar video'}).click();await chooser;
@@ -118,66 +124,74 @@ async function main(){
     const transfer=new DataTransfer();transfer.items.add(new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],'soltado.mp4',{type:'video/mp4'}));
     document.dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}));
   },data);
-  await page.waitForFunction(old=>document.getElementById('save-status').dataset.projectId!==old,second);await idle();
+  await $('workspace').waitFor({state:'visible'});await idle();
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'editor-heading');
   assert.equal((await json('/api/projects/'+row.projectId+'/editor')).mediaId,row.mediaId);
-  // Replacing the open video locks its editor only meanwhile.
-  await $('projects-button').click();page.once('dialog',dialog=>dialog.accept());
   const mine=await json('/api/projects/'+await opened()+'/editor');
-  const replace=page.waitForEvent('filechooser');
-  await page.locator('.library-project[data-project-id="'+mine.projectId+'"]').getByRole('button',{name:'Reemplazar video'}).click();
-  await (await replace).setFiles(convert);await stage('Convirtiendo');
+  // Importing from Proyectos stays there; cancelling returns the focus to its origin.
+  await enterProjects(page);
+  let input=page.waitForEvent('filechooser');await $('library-import').click();
+  await (await input).setFiles(convert);await stage('Convirtiendo');
+  assert(await $('projects-view').isVisible());assert(await $('new-project').isDisabled());
+  assert(await cardOf(row.projectId).getByRole('button',{name:'Abrir',exact:true}).isDisabled());
+  assert((await $('library-status').innerText()).includes('importación'));
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'activity-cancel');
+  await page.screenshot({path:path.join(output,'importando-proyectos.png')});
+  await $('activity-cancel').click();await page.waitForFunction(()=>document.activeElement.id==='library-import');
+  const replaceWith=async file=>{
+    page.once('dialog',dialog=>dialog.accept());input=page.waitForEvent('filechooser');
+    await cardOf(mine.projectId).getByRole('button',{name:'Reemplazar video'}).click();await (await input).setFiles(file);
+  };
+  await replaceWith(convert);await stage('Convirtiendo');await $('activity-cancel').click();
+  await page.waitForFunction(id=>document.activeElement.dataset.action==='Reemplazar video'&&document.activeElement.closest('.library-project').dataset.projectId===id,mine.projectId);
+  assert.equal((await json('/api/projects/'+mine.projectId+'/editor')).mediaId,mine.mediaId);
+  // The server already replaced the video: only opening it is retried.
+  const failOpen=()=>page.route('**/api/session',route=>route.request().method()==='POST'?route.fulfill({status:500,json:{error:'Fallo de prueba.'}}):route.continue());
+  await failOpen();posts=0;await replaceWith(video);await stage('no se pudo abrir');
+  await page.waitForFunction(()=>!document.getElementById('new-project').disabled);
+  assert(await $('projects-view').isVisible());assert(await $('activity-close').isVisible());
+  const kept1=(await json('/api/projects/'+mine.projectId+'/editor')).mediaId;assert.notEqual(kept1,mine.mediaId);
+  await page.unroute('**/api/session');await $('activity-retry').click();await $('workspace').waitFor({state:'visible'});await idle();
+  assert.equal(await opened(),kept1);assert.equal(posts,1);assert(await $('activity').isHidden());
+  // An old retry must not survive opening the project: it would undo later work.
+  await enterProjects(page);await failOpen();await replaceWith(video);await stage('no se pudo abrir');await page.unroute('**/api/session');
+  await cardOf(mine.projectId).getByRole('button',{name:'Abrir',exact:true}).click();await $('workspace').waitFor({state:'visible'});
+  const kept2=await opened();assert.notEqual(kept2,kept1);assert(await $('activity').isHidden());
+  assert.equal((await json('/api/projects/'+mine.projectId+'/editor')).mediaId,kept2);
+
+  // Attaching the video of an empty project from its editor locks it only meanwhile.
+  const empty=async()=>{await enterProjects(page);page.once('dialog',dialog=>dialog.accept('Vacío'));await $('new-project').click();await $('workspace').waitFor({state:'visible'});return json('/api/projects/'+await opened()+'/editor');};
+  const attach=async file=>{input=page.waitForEvent('filechooser');await $('import-button').click();await (await input).setFiles(file);};
+  let blank=await empty();
+  await attach(convert);await stage('Convirtiendo');
   assert(await page.locator('.editor-grid').evaluate(node=>node.inert));assert(await $('project-name').isDisabled());
   await $('activity-cancel').click();await idle();
   assert(!await page.locator('.editor-grid').evaluate(node=>node.inert));assert(await $('project-name').isEnabled());
-  assert.equal((await json('/api/projects/'+mine.projectId+'/editor')).mediaId,mine.mediaId);
-  // The server already replaced the video: the old one must never be saved over it.
-  const replaceUnopened=async()=>{
-    await page.route('**/api/session',route=>route.request().method()==='POST'?route.fulfill({status:500,json:{error:'Fallo de prueba.'}}):route.continue());
-    await $('projects-button').click();page.once('dialog',dialog=>dialog.accept());
-    const input=page.waitForEvent('filechooser');
-    await page.locator('.library-project[data-project-id="'+mine.projectId+'"]').getByRole('button',{name:'Reemplazar video'}).click();
-    await (await input).setFiles(video);await stage('no se pudo abrir');await idle();
-    assert(await page.locator('.editor-grid').evaluate(node=>node.inert));assert(await $('export-button').isDisabled());
-    await page.waitForTimeout(600);await page.unroute('**/api/session');
-    return (await json('/api/projects/'+mine.projectId+'/editor')).mediaId;
-  };
-  const kept1=await replaceUnopened();assert.notEqual(kept1,mine.mediaId);
-  await $('activity-retry').click();await page.waitForFunction(id=>document.getElementById('save-status').dataset.projectId===id,kept1);await idle();
-  assert(await $('activity').isHidden());assert(!await page.locator('.editor-grid').evaluate(node=>node.inert));
-  const kept2=await replaceUnopened();assert.notEqual(kept2,kept1);
-  await page.reload();await page.waitForFunction(id=>document.getElementById('save-status').dataset.projectId===id,kept2);
-  assert.equal((await json('/api/projects/'+mine.projectId+'/editor')).mediaId,kept2);
+  await failOpen();await attach(video);await stage('no se pudo abrir');await idle();
+  assert(await page.locator('.editor-grid').evaluate(node=>node.inert));assert(await $('export-button').isDisabled());
   // While the editor stays locked, the notice that explains it cannot be closed.
-  const kept3=await replaceUnopened();assert(await $('activity-close').isHidden(),'aviso sin cerrar con el editor bloqueado');
+  assert(await $('activity-close').isHidden(),'aviso sin cerrar con el editor bloqueado');
+  await page.waitForTimeout(600);await page.unroute('**/api/session');
   // Nor does cancelling another import leave the lock unexplained.
   await choose(convert);await stage('Convirtiendo');await $('activity-cancel').click();await idle();
   assert(await $('activity-retry').isVisible());assert((await $('activity-stage').innerText()).includes('no se pudo abrir'));
   await $('activity-retry').focus();await page.keyboard.press('Enter');
-  await page.waitForFunction(id=>document.getElementById('save-status').dataset.projectId===id,kept3);await idle();
-  assert(await page.evaluate(()=>document.activeElement.id)==='import-button','foco tras reintentar con el teclado');
-  // Pausing saves the editor: it must not write the old video over the new one.
-  await page.route('**/api/projects?*',route=>route.abort());
-  await $('projects-button').click();page.once('dialog',dialog=>dialog.accept());
-  const again=page.waitForEvent('filechooser');
-  await page.locator('.library-project[data-project-id="'+mine.projectId+'"]').getByRole('button',{name:'Reemplazar video'}).click();
-  await (await again).setFiles(video);await $('activity-retry').waitFor({state:'visible'});await idle();await page.unroute('**/api/projects?*');
-  await page.waitForFunction(()=>document.getElementById('save-status').textContent.includes('Cambios guardados'));
-  await $('play').click();await page.waitForFunction(()=>!document.getElementById('video').paused);
-  await $('activity-retry').click();
-  await page.waitForFunction(old=>document.getElementById('save-status').dataset.projectId!==old,kept3,{timeout:8000}).then(()=>true,()=>false).then(ok=>assert(ok,'reintentar un reemplazo durante la reproducción'));
-  await idle();
-  if(await $('activity').isVisible()){await page.reload();await ready();}
-  // An old retry must not survive opening the project: it would undo later work.
-  const kept4=await replaceUnopened();await $('projects-button').click();
-  await page.locator('.library-project[data-project-id="'+mine.projectId+'"]').getByRole('button',{name:'Abrir',exact:true}).click();
-  await page.waitForFunction(id=>document.getElementById('save-status').dataset.projectId===id&&!document.getElementById('projects-dialog').open,kept4);await idle();
-  assert(await $('activity').isHidden());
-  console.log('PASS: biblioteca con carga y reintento; reemplazar bloquea solo el proyecto afectado y un reemplazo sin abrir no se pierde');
+  await page.waitForFunction(id=>document.getElementById('save-status').dataset.projectId!==id,blank.mediaId);await idle();
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'import-button','foco tras reintentar con el teclado');
+  assert.equal(await opened(),(await json('/api/projects/'+blank.projectId+'/editor')).mediaId);
+  // Leaving the locked editor opens the replaced video, never the old one.
+  blank=await empty();await failOpen();await attach(video);await stage('no se pudo abrir');await idle();await page.unroute('**/api/session');
+  await enterProjects(page);assert(await $('activity').isHidden());
+  await cardOf(blank.projectId).getByRole('button',{name:'Abrir',exact:true}).click();await $('workspace').waitFor({state:'visible'});
+  assert.equal(await opened(),(await json('/api/projects/'+blank.projectId+'/editor')).mediaId);assert.notEqual(await opened(),blank.mediaId);
+  await enterProjects(page);await cardOf(mine.projectId).getByRole('button',{name:'Abrir',exact:true}).click();
+  await page.waitForFunction(id=>document.getElementById('save-status').dataset.projectId===id,kept2);
+  console.log('PASS: Proyectos con carga y reintento; importar desde ambas vistas y un video importado sin abrir no se pierde ni se duplica');
 
   let task={state:'running',label:'Reconociendo la voz…',progress:40,result:null};
   await page.route('**/api/projects/*/transcribe',async route=>{await new Promise(r=>setTimeout(r,900));await route.fulfill({json:{id:'controlled'}});});
   await page.route('**/api/jobs/controlled',route=>route.fulfill({json:task}));
-  const open=async id=>{await $('projects-button').click();await page.locator('.library-project[data-project-id="'+id+'"]').getByRole('button',{name:'Abrir',exact:true}).click();await page.waitForFunction(()=>!document.getElementById('projects-dialog').open);};
+  const open=async id=>{await enterProjects(page);await cardOf(id).getByRole('button',{name:'Abrir',exact:true}).click();await $('workspace').waitFor({state:'visible'});};
   await $('generate').click();assert(await $('cancel-task').isDisabled());
   await open(row.projectId);assert(await $('task-progress').isHidden());assert(await $('generate').isEnabled());
   await page.waitForTimeout(1000);await open(mine.projectId);
@@ -187,10 +201,7 @@ async function main(){
   await $('task-retry').waitFor({state:'visible'});assert((await $('task-label').innerText()).includes('Fallo de voz.'));
   await open(row.projectId);assert(await $('task-progress').isHidden());await open(mine.projectId);assert(await $('task-retry').isVisible());
   // The notice belongs to that video, and must be seen from the style tab too.
-  const failedVideo=await opened();await $('projects-button').click();page.once('dialog',dialog=>dialog.accept());
-  const other=page.waitForEvent('filechooser');
-  await page.locator('.library-project[data-project-id="'+mine.projectId+'"]').getByRole('button',{name:'Reemplazar video'}).click();
-  await (await other).setFiles(video);await page.waitForFunction(old=>document.getElementById('save-status').dataset.projectId!==old,failedVideo);await idle();
+  const failedVideo=await opened();await enterProjects(page);await replaceWith(video);await page.waitForFunction(old=>document.getElementById('save-status').dataset.projectId!==old,failedVideo);await idle();
   assert(await $('task-progress').isHidden(),'error de transcripción del video anterior');
   await $('generate').click();await $('style-tab').click();
   await page.waitForFunction(()=>document.getElementById('toast').textContent.includes('Fallo de voz.'),null,{timeout:4000}).then(()=>true,()=>false).then(ok=>assert(ok,'error de transcripción desde la pestaña Estilo'));

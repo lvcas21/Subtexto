@@ -26,6 +26,9 @@ async function connect(){
   await waitFor(async()=>{const response=await fetch('http://127.0.0.1:9281/json/version',{signal:AbortSignal.timeout(2000)});return response.ok;});
   browser=await chromium.connectOverCDP('http://127.0.0.1:9281');
   const page=await waitFor(()=>browser.contexts().flatMap(context=>context.pages()).find(page=>page.url().startsWith('http://127.0.0.1:41631')));
+  // Version 1.4 opens the editor; later ones start in Proyectos.
+  await page.waitForFunction(()=>Boolean(document.getElementById('project-name')?.value)||document.querySelector('#continue-project:not([hidden])'));
+  const resume=page.locator('#continue-project:visible');if(await resume.count())await resume.click();
   await page.waitForFunction(()=>Boolean(document.getElementById('project-name')?.value));return page;
 }
 async function launch(testChannel=false){

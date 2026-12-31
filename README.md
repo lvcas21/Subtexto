@@ -11,8 +11,8 @@ Para trabajar en una tarea: [ramas por issue, PRs y revisión de código](CONTRI
 El editor guarda los cambios de cada proyecto en disco mediante Rust. Conserva
 una caché de recuperación en el navegador y migra el borrador anterior cuando
 corresponde. Consulta [persistencia y recuperación de proyectos](docs/PROJECTS.md).
-En **Proyectos** puedes crear, abrir, renombrar, duplicar y archivar proyectos,
-o enviarlos a una papelera recuperable. Cada proyecto tiene un video. Puedes
+La aplicación arranca en **Proyectos**, donde puedes buscar, crear, abrir, renombrar,
+duplicar y archivar proyectos, o enviarlos a una papelera recuperable. Cada proyecto tiene un video. Puedes
 reemplazarlo explícitamente o revincularlo si falta, conservando sus datos.
 
 En **Estilo** puedes elegir **Frase a frase**, **Palabra a palabra** o **Frase con palabra resaltada**. El último modo mantiene visible la frase y colorea únicamente la palabra que se está diciendo; el color es editable.

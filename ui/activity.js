@@ -1,6 +1,6 @@
 // Panel for work that replaces the open project: importing, retrying, restoring.
 // The stage is a live region; the percentage stays outside so it is not read aloud.
-export function setupActivity() {
+export function setupActivity({closed}) {
   const $ = id => document.getElementById(id);
   const panel = $('activity');
   let onCancel = null, onRetry = null, held = false;
@@ -55,6 +55,6 @@ export function setupActivity() {
     onCancel();
   });
   $('activity-retry').addEventListener('click', () => onRetry?.());
-  $('activity-close').addEventListener('click', () => { finish(); $('import-button').focus(); });
+  $('activity-close').addEventListener('click', () => { finish(); closed(); });
   return {start, update, fail, finish};
 }

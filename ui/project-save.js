@@ -1,3 +1,9 @@
+// The server rewrites the documents: only the content decides whether they are the same.
+export function sameCaptions(first, second) {
+  const content = list => JSON.stringify(list.map(({start, end, text, words}) => [start, end, text, (words ?? []).map(word => [word.start, word.end, word.text])]));
+  return content(first) === content(second);
+}
+
 // Serializes durable saves and keeps each logical project's revision independent.
 export class ProjectSaver {
   constructor({persist, cache, status, delay = 250}) {
@@ -25,6 +31,12 @@ export class ProjectSaver {
     this.status(data.projectId, 'saving');
     clearTimeout(this.timer);
     this.timer = setTimeout(() => { this.flush().catch(() => {}); }, this.delay);
+  }
+  // The caller keeps the discarded draft.
+  discard(projectId) {
+    const draft = this.pending.get(projectId);
+    this.pending.delete(projectId);
+    return draft;
   }
   flush() {
     clearTimeout(this.timer);

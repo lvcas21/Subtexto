@@ -1,6 +1,6 @@
 import { DEFAULT_STYLE, FONTS, normalizeStyle, captionWords, hasWordTimings, retimeCaption, visibleWords, trimBounds } from './caption-model.js';
 import { nextKeptTime } from './silence-model.js';
-import { ProjectSaver } from './project-save.js';
+import { ProjectSaver, sameCaptions } from './project-save.js';
 import { setupLibrary } from './project-library.js';
 import { setupFontPicker, DESIGNS } from './font-picker.js';
 import { setupUpdates } from './updates.js';
@@ -37,6 +37,10 @@ const icons = {
   film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16m8-16v16M3 9h5m8 0h5M3 15h5m8 0h5"/>',
   audio: '<path d="M4 10v4m4-7v10m4-14v18m4-14v10m4-7v4"/>',
   keyboard: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01m3.3 0h.01m3.3 0h.01m3.3 0h.01M7 14h.01M10 14h7"/>',
+  back: '<path d="M20 12H5m6-7-7 7 7 7"/>',
+  swap: '<path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4 4-4-4 4-4"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9m-9 4h4"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
 };
 
@@ -66,7 +70,10 @@ const state = {
 const silence = { analysisId: null, plan: null, projectId: null };
 const transcriptionTasks = new Map();
 const transcriptionErrors = new Map(); // By video: replacing it discards its error.
-const activity = setupActivity();
+const activity = setupActivity({closed:() => focusView()});
+let view = 'projects';
+let library = null;
+let lastProject = null; // Offered as «Continuar».
 let silenceAnimation;
 let toastTimer;
 let animation;
@@ -119,9 +126,17 @@ function editorSnapshot() {
 }
 
 let cacheAvailable = true;
+const draftKey = projectId => 'subtexto-draft-v2:' + projectId;
+const editorUrl = id => '/api/projects/' + encodeURIComponent(id) + '/editor';
+function readStored(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+function store(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; }
+}
 function cacheDraft(data) {
   try {
-    localStorage.setItem('subtexto-draft-v2:' + data.projectId, JSON.stringify(data));
+    localStorage.setItem(draftKey(data.projectId), JSON.stringify(data));
     if (state.project?.projectId === data.projectId) {
       localStorage.setItem(stateKey, JSON.stringify(data));
       cacheAvailable = true;
@@ -138,7 +153,7 @@ const saver = new ProjectSaver({
   cache: cacheDraft,
   status: (id, status, error) => {
     if (state.project?.projectId !== id) return;
-    renderSaveStatus(status);
+    renderSaveStatus(error?.status === 409 ? 'conflict' : status);
     if (error) notify(error.message, true);
   },
 });
@@ -146,14 +161,23 @@ const saver = new ProjectSaver({
 function renderSaveStatus(status) {
   const node = $('save-status');
   node.classList.toggle('busy', status === 'saving');
-  node.innerHTML = '<span></span> ' + ({saving:'Guardando en disco…',saved:'Cambios guardados',error:'No se pudo guardar. Cambios pendientes'}[status]);
-  if (status !== 'error') return;
+  node.classList.toggle('error', status === 'error' || status === 'conflict');
+  node.innerHTML = '<span></span> ' + ({saving:'Guardando en disco…',saved:'Cambios guardados',error:'No se pudo guardar. Cambios pendientes',conflict:'El proyecto cambió en el disco. Tu borrador sigue aquí'}[status]);
+  if (!['error', 'conflict'].includes(status)) return;
   const retry = document.createElement('button');
-  retry.type = 'button'; retry.className = 'button plain'; retry.textContent = 'Reintentar';
+  retry.type = 'button'; retry.className = 'button plain';
+  if (status === 'conflict') {
+    // Saving again would be rejected again: the way out is the version on disk.
+    retry.textContent = 'Cargar la versión del disco';
+    retry.addEventListener('click', loadDiskVersion);
+    node.append(retry);
+    return;
+  }
+  retry.textContent = 'Reintentar';
   retry.addEventListener('click', async () => {
     renderSaveStatus('saving');
+    // The saver reports the result.
     await saver.flush().catch(() => {});
-    renderSaveStatus(saver.pending.has(state.project?.projectId) ? 'error' : 'saved');
   });
   node.append(retry);
 }
@@ -164,7 +188,8 @@ function replacingOpenVideo() {
 
 function save() {
   // While the open video is replaced, and until the new one opens, the old one must not be saved.
-  if (state.project && !state.updating && !replacingOpenVideo()) saver.enqueue(editorSnapshot());
+  // Outside the editor there is nothing left to save: leaving it already did.
+  if (view === 'editor' && state.project && !state.updating && !replacingOpenVideo()) saver.enqueue(editorSnapshot());
 }
 
 window.addEventListener('beforeunload', event => {
@@ -187,7 +212,9 @@ function renderButtons() {
   $('generate').disabled = working || processing || !state.project.hasAudio;
   $('generate').title = state.project && !state.project.hasAudio ? 'El video no tiene audio' : '';
   $('import-button').disabled = Boolean(state.importing) || processing;
-  $('projects-button').disabled = Boolean(state.importing || state.silencing || state.exporting);
+  $('projects-button').disabled = Boolean(leaveBlocked());
+  $('projects-button').title = leaveBlocked();
+  library?.render();
   $('task-retry').disabled = $('generate').disabled;
   $('export-button').disabled = working || processing || !state.captions.some((caption) => caption.text.trim());
   $('silence-button').disabled = working || processing || !state.project.hasAudio;
@@ -198,6 +225,15 @@ function renderButtons() {
   $('redo').disabled = !history.future.length || Boolean(state.silencing);
   $('zoom-out').disabled = state.zoom <= 1;
   $('zoom-in').disabled = state.zoom >= 5;
+}
+
+// Work that must finish, or be cancelled, where it started.
+function leaveBlocked() {
+  if (state.importing === 'restore') return 'Espera a que termine la restauración del video.';
+  if (state.importing) return 'Espera a que termine la importación o cancélala para continuar.';
+  if (state.exporting) return 'Espera a que termine la exportación o cancélala para continuar.';
+  if (state.silencing) return 'Espera a que terminen los cortes o cancélalos para continuar.';
+  return state.updating ? 'Subtexto se está actualizando.' : '';
 }
 
 function record(previous = snapshot()) {
@@ -225,9 +261,9 @@ function projectTitle() {
 }
 
 async function json(url, init) {
-  const response = await fetch(url, init);
+  const response = await fetch(url, init).catch(() => { throw new Error('No se pudo conectar con el editor local.'); });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || 'El editor no pudo completar la solicitud.');
+  if (!response.ok) throw Object.assign(new Error(body.error || 'El editor no pudo completar la solicitud.'), {status:response.status});
   return body;
 }
 
@@ -236,25 +272,139 @@ const post = (url, data) => json(url, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
 });
 
-let loadEpoch = 0;
-async function loadProject(project, stored = null, {saveChanges = true} = {}) {
-  const epoch = ++loadEpoch;
-  if (state.project && !video.paused) { video.pause(); save(); }
-  await saver.flush();
-  const document = await json('/api/projects/' + encodeURIComponent(project.id) + '/editor');
-  if (document.archived || document.deleted) throw new Error('Restaura este proyecto desde la biblioteca para abrirlo.');
-  if (epoch !== loadEpoch) return;
+// Everything that opens or leaves a project runs in order, so that a slow answer
+// cannot write the session or the editor after a later one.
+let queue = Promise.resolve();
+function serialize(task) {
+  const result = queue.then(task);
+  queue = result.catch(() => {});
+  return result;
+}
+
+// The only way out of what is being edited: finish the edit, pause, save and wait for the disk.
+async function settle() {
+  const editing = () => document.activeElement?.matches('input,textarea,select') && document.activeElement.closest('#workspace,.project-top');
+  do {
+    if (editing()) document.activeElement.blur();
+    // Every edit is already queued; only the playback position may be missing.
+    if (!video.paused) { video.pause(); save(); }
+    await saver.flush();
+  } while (editing());
+}
+const transition = enter => serialize(async () => { await settle(); return enter(); });
+
+function focusView() {
+  $(view === 'editor' ? 'editor-heading' : 'projects-heading').focus();
+}
+function showView(name) {
+  const entered = view !== name;
+  view = name;
+  for (const node of document.querySelectorAll('[data-view]')) node.hidden = node.dataset.view !== name;
+  document.title = name === 'editor' ? state.name + ' — Subtexto' : 'Proyectos — Subtexto';
+  renderButtons();
+  if (!entered) return;
+  window.scrollTo(0, 0);
+  // Hidden views have no size: the timeline is drawn again when it is shown.
+  if (name === 'editor') { renderTimeline(); focusView(); }
+}
+
+async function goProjects() {
+  if (view === 'projects') { window.scrollTo(0, 0); focusView(); return; }
+  if (leaveBlocked()) { notify(leaveBlocked(), true); return; }
+  try {
+    await transition(() => {
+      // Another operation may have started while saving.
+      if (leaveBlocked()) throw new Error(leaveBlocked());
+      if (view === 'projects') return;
+      // Only the notice of a failure can remain, and retrying it belongs to the editor.
+      activity.finish();
+      // The replaced video opens from the list as any other project.
+      if (state.outdated) closeProject();
+      showView('projects');
+      library.show(lastProject?.projectId);
+    });
+  } catch (error) {
+    notify('Sigues en el editor y tus cambios se conservan. ' + error.message, true);
+  }
+}
+
+function remember({projectId, name}) { lastProject = {projectId, name}; }
+
+function closeProject() {
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+  resetSilenceAnalysis();
+  Object.assign(state, {project:null, outdated:false, replacing:null, captions:[], selected:null, name:'', current:0});
+  history.past.length = history.future.length = 0;
+  delete $('save-status').dataset.projectId;
+  renderTask();
+  renderEditor();
+}
+
+// Opens a project from any view. Must run inside a transition.
+async function enterProject(id, options) {
+  const {document, draft} = await recoverDocument(id, {opening:true, ...options});
+  if (document.archived || document.deleted) throw Object.assign(new Error('Restaura este proyecto desde Proyectos para abrirlo.'), {unavailable:true});
+  // Coming back to the same project keeps its undo history.
+  const loaded = !draft && !state.outdated && state.project?.id === document.mediaId
+    && saver.revisions.get(document.projectId) === document.revision && saver.generations.get(document.projectId) === (document.generation ?? 0);
+  if (!loaded) await loadProject(await json('/api/projects/' + encodeURIComponent(document.mediaId)), {document});
+  if (draft?.mediaId === document.mediaId) {
+    history.past.push(structuredClone({captions:draft.captions, style:normalizeStyle(draft.style)}));
+    renderButtons();
+  }
+  showView('editor');
+  offerTranscription();
+}
+// A retry left from an earlier failure would load an outdated video over later work.
+const openProject = id => transition(async () => {
+  await enterProject(id);
+  if (!state.importing) activity.finish();
+});
+
+// The draft is kept twice: a copy in the browser and one step of undo.
+async function loadDiskVersion() {
+  await serialize(async () => {
+    const id = state.project?.projectId;
+    if (!id || leaveBlocked()) return;
+    save();
+    // A write on its way would return to the queue after discarding the draft.
+    await saver.flush().catch(() => {});
+    const draft = saver.discard(id);
+    if (!draft) return;
+    // Nothing else may be edited or saved until the version on disk is open.
+    state.replacing = id;
+    renderButtons();
+    try { await enterProject(id, {conflict:draft}); }
+    catch (error) {
+      if (error.unavailable) {
+        closeProject();
+        showView('projects');
+        library.show();
+      } else {
+        state.replacing = null;
+        save();
+        renderButtons();
+      }
+      notify(error.message, true);
+    }
+  });
+}
+
+async function loadProject(project, {document = null, changes = null} = {}) {
+  document ??= await json(editorUrl(project.id));
+  if (document.archived || document.deleted) throw new Error('Restaura este proyecto desde Proyectos para abrirlo.');
   await post('/api/session', {id:project.id});
-  if (epoch !== loadEpoch) return;
   saver.register(document);
-  const override = stored !== null;
-  stored ??= document.mediaId === project.id ? document : null;
+  const stored = changes ?? (document.mediaId === project.id ? document : null);
   video.pause();
   resetSilenceAnalysis();
   state.project = project;
   state.outdated = false;
   state.replacing = null;
   state.project.projectId = document.projectId;
+  remember({projectId:document.projectId, name:document.name});
   renderTask();
   state.name = stored?.name || (project.id === 'demo' ? 'Proyecto de ejemplo' : project.name.replace(/\.[^.]+$/, ''));
   state.captions = (stored?.captions || project.captions || []).map(({ id, start, end, text, words }) => ({ id: id || newId(), start, end, text, ...(words ? { words } : {}) }));
@@ -290,18 +440,26 @@ async function loadProject(project, stored = null, {saveChanges = true} = {}) {
   renderEditor();
   renderTimeline();
   updateTime(initialTime);
-  if (override && saveChanges) save();
+  if (changes) save();
   else {
     cacheDraft({...editorSnapshot(), revision:document.revision, generation:document.generation ?? 0, dirty:false});
     renderSaveStatus('saved');
   }
   $('save-status').dataset.projectId = project.id;
-  const resultKey = 'subtexto-transcription-result:' + document.projectId;
+}
+
+const unsavedResults = new Map(); // By project, when the browser cannot store them.
+const resultKey = projectId => 'subtexto-transcription-result:' + projectId;
+function keepTranscription(logicalId, result) {
+  if (!store(resultKey(logicalId), result)) unsavedResults.set(logicalId, result);
+}
+function offerTranscription() {
+  const id = state.project.projectId;
   try {
-    const pending = JSON.parse(localStorage.getItem(resultKey) || 'null');
-    if (pending?.projectId === project.id && window.confirm('Hay una transcripción terminada de este proyecto. ¿Aplicarla a los subtítulos actuales?')) {
+    const pending = unsavedResults.get(id) ?? readStored(resultKey(id));
+    if (pending?.projectId === state.project.id && window.confirm('Hay una transcripción terminada de este proyecto. ¿Aplicarla a los subtítulos actuales?')) {
       record(); state.captions = pending.captions; state.selected = state.captions[0]?.id ?? null;
-      renderEditor(); save(); localStorage.removeItem(resultKey);
+      renderEditor(); save(); unsavedResults.delete(id); localStorage.removeItem(resultKey(id));
     }
   } catch (error) { notify('No se pudo recuperar la transcripción pendiente. ' + error.message,true); }
 }
@@ -859,6 +1017,8 @@ $('rename-project').addEventListener('click', () => { $('project-name').focus();
 $('project-name').addEventListener('change', (event) => {
   state.name = event.target.value.trim() || 'Proyecto de subtítulos';
   projectTitle();
+  remember({projectId:state.project.projectId, name:state.name});
+  document.title = state.name + ' — Subtexto';
   save();
 });
 $('project-name').addEventListener('keydown', (event) => { if (event.key === 'Enter') event.target.blur(); });
@@ -1009,9 +1169,13 @@ async function cancelImport(operation) {
 
 let importTarget = null;
 let showUnopened = null;
-async function importVideo(file, target = null, imported = null) {
+// Where the focus returns if an import started from this control is cancelled.
+function focusReturn(node) {
+  return ['import-button', 'library-import'].includes(node?.id) ? () => node.focus() : null;
+}
+async function importVideo(file, {target = null, imported = null, origin = null} = {}) {
   if (!file) return;
-  if (state.importing || state.exporting || state.silencing || state.updating) {
+  if (state.importing || state.exporting || state.silencing || state.updating || library.working()) {
     notify('Espera a que termine la operación en curso antes de importar un video.', true);
     return;
   }
@@ -1029,27 +1193,33 @@ async function importVideo(file, target = null, imported = null) {
   state.importing = true;
   state.replacing = target?.projectId ?? null;
   video.pause();
-  const focused = document.activeElement === $('import-button') || $('activity').contains(document.activeElement);
+  origin ??= focusReturn(document.activeElement);
+  const focused = Boolean(origin) || $('activity').contains(document.activeElement);
   activity.start({title:file.name, stage:'Guardando los cambios pendientes…', cancel:project ? null : () => cancelImport(operation)});
   if (focused && !project) $('activity-cancel').focus();
   renderButtons();
   let restoreFocus = false;
   try {
-    await saver.flush();
+    await transition(() => {});
     if (!project) {
-      if (target) target.revision = (await json('/api/projects/' + target.projectId + '/editor')).revision;
+      if (target) target.revision = (await json(editorUrl(target.projectId))).revision;
       if (operation.cancelled) throw new Error('La importación se canceló.');
       activity.update({stage:'Copiando el video…', progress:0});
       project = await upload(file, value => {
         if (!operation.cancelled) activity.update({stage:'Copiando el video…', progress:value});
       }, target, operation);
       operation.cancelled = false;
-      if (target && target.projectId === state.project?.projectId) state.outdated = true;
+      if (target && target.projectId === state.project?.projectId) {
+        // The editor explains why it stays locked; from Proyectos there is nothing to lock.
+        if (view === 'editor') state.outdated = true;
+        else closeProject();
+      }
     }
     activity.update({stage:'Abriendo el proyecto…', cancellable:false});
-    await loadProject(project);
+    const from = view;
+    await transition(() => enterProject(project.id));
     setTab(false);
-    restoreFocus = activity.finish();
+    restoreFocus = activity.finish() && from === view;
     notify(project.hasAudio ? 'Video importado. Ya puedes generar subtítulos.' : 'Video importado. Puedes agregar subtítulos manualmente.');
   } catch (error) {
     if (operation.cancelled) {
@@ -1058,7 +1228,7 @@ async function importVideo(file, target = null, imported = null) {
       notify('Importación cancelada.');
     } else {
       const reason = (project ? 'El video se importó, pero no se pudo abrir. ' : '') + error.message;
-      const show = () => activity.fail(reason + (state.outdated ? ' Reinténtalo o abre un proyecto desde Proyectos.' : ''), () => importVideo(file, target, project), {closable:!state.outdated});
+      const show = () => activity.fail(reason + (state.outdated ? ' Reinténtalo o abre un proyecto desde Proyectos.' : ''), () => importVideo(file, {target, imported:project, origin}), {closable:!state.outdated});
       show();
       // Cancelling a later import must bring back the notice that explains the lock.
       if (state.outdated && target && target.projectId === state.project?.projectId) {
@@ -1070,20 +1240,24 @@ async function importVideo(file, target = null, imported = null) {
     state.replacing = null;
     save();
     renderButtons();
-    if (restoreFocus) $('import-button').focus();
+    if (restoreFocus) (origin ?? (view === 'editor' ? () => $('import-button').focus() : focusView))();
+    if (view === 'projects') library.load();
   }
 }
 
-$('import-button').addEventListener('click', () => {
-  importTarget = state.project?.empty ? {projectId:state.project.projectId, mode:'replace'} : null;
+let importOrigin = null;
+function chooseVideo(target, origin = null) {
+  importTarget = target;
+  importOrigin = origin;
   $('video-input').click();
-});
+}
+$('import-button').addEventListener('click', () => chooseVideo(state.project?.empty ? {projectId:state.project.projectId, mode:'replace'} : null));
 $('video-input').addEventListener('change', (event) => {
   const file = event.target.files[0];
   event.target.value = '';
-  const target = importTarget;
-  importTarget = null;
-  importVideo(file, target);
+  const target = importTarget, origin = importOrigin;
+  importTarget = importOrigin = null;
+  importVideo(file, {target, origin});
 });
 let dragDepth = 0;
 document.addEventListener('dragenter', (event) => {
@@ -1153,13 +1327,46 @@ function renderTask() {
   captionList.setAttribute('aria-busy', String(Boolean(task)));
 }
 
+async function deliverTranscription({projectId, logicalId, captions, originalCaptions, originalGeneration}) {
+  if (view === 'editor' && state.project?.id === projectId) {
+    record();
+    state.captions = captions;
+    state.selected = captions[0].id;
+    renderEditor();
+    selectCaption(state.selected, true, true);
+    save();
+    notify('Subtítulos generados. Puedes corregir el texto y los tiempos.');
+    return;
+  }
+  // Its project is not on screen: the result is saved only if nothing changed there.
+  try {
+    const document = await json(editorUrl(projectId));
+    if (document.mediaId !== projectId || document.deleted || document.archived
+        || (document.generation ?? 0) !== originalGeneration || !sameCaptions(document.captions, originalCaptions)) throw new Error('El proyecto cambió.');
+    const saved = await json(editorUrl(projectId), {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...document, captions, selected:captions[0].id})});
+    saver.register(saved);
+    cacheSaved(saved);
+    if (state.project?.id === projectId) {
+      record();
+      state.captions = captions;
+      state.selected = captions[0].id;
+      renderEditor();
+    }
+    notify('Subtítulos guardados en «' + saved.name + '».');
+  } catch {
+    keepTranscription(logicalId, {projectId, captions});
+    notify('La transcripción terminó. Su resultado está disponible al abrir el proyecto.');
+  }
+}
+
 async function generate() {
   if (!state.project || state.generating || state.silencing) return;
   const projectId = state.project.id;
   const logicalId = state.project.projectId;
   const language = state.language;
-  const originalCaptions = JSON.stringify(state.captions);
-  const originalGeneration = saver.generations?.get(logicalId);
+  const name = state.name;
+  const originalCaptions = structuredClone(state.captions);
+  const originalGeneration = saver.generations.get(logicalId);
   const task = {id:null, label:'Preparando reconocimiento…', progress:null, cancelling:false};
   transcriptionTasks.set(logicalId, task);
   transcriptionErrors.delete(projectId);
@@ -1175,40 +1382,18 @@ async function generate() {
       if (!task.cancelling) task.label = update.label;
       renderTask();
     });
-    if (state.project?.id !== projectId) {
-      if (job?.result.length) {
-        const document = await json('/api/projects/' + projectId + '/editor');
-        const captions = job.result.map(caption => ({...caption,id:newId()}));
-        if (document.mediaId === projectId && JSON.stringify(document.captions) === originalCaptions
-            && !document.deleted && !document.archived
-            && (originalGeneration === undefined || (document.generation ?? 0) === originalGeneration)) {
-          const saved = await json('/api/projects/' + projectId + '/editor', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...document,captions,selected:captions[0]?.id ?? null})});
-          saver.register(saved);
-          cacheDraft({...saved,id:projectId,storageVersion:2,dirty:false});
-          notify('Subtítulos guardados en «' + document.name + '».');
-        } else {
-          localStorage.setItem('subtexto-transcription-result:' + logicalId,JSON.stringify({projectId,captions}));
-          notify('La transcripción terminó. Su resultado está disponible al abrir el proyecto.');
-        }
-      }
-      return;
-    }
     if (!job) {
       notify('Se canceló el reconocimiento.');
     } else if (!job.result.length) {
       notify('No se encontró voz clara en el audio.', true);
     } else {
-      record();
-      state.captions = job.result.map((caption) => ({ ...caption, id: newId() }));
-      state.selected = state.captions[0].id;
-      renderEditor();
-      selectCaption(state.selected, true, true);
-      save();
-      notify('Subtítulos generados. Puedes corregir el texto y los tiempos.');
+      const captions = job.result.map(caption => ({...caption, id:newId()}));
+      // In turn with the navigation: the project may be opening or closing right now.
+      await serialize(() => deliverTranscription({projectId, logicalId, captions, originalCaptions, originalGeneration}));
     }
   } catch (error) {
     transcriptionErrors.set(projectId, 'No se pudieron generar los subtítulos. ' + error.message);
-    if (state.project?.projectId !== logicalId) notify('No se pudieron generar los subtítulos de otro proyecto. ' + error.message, true);
+    if (view !== 'editor' || state.project?.projectId !== logicalId) notify('No se pudieron generar los subtítulos de «' + name + '». ' + error.message, true);
     else if ($('style-tab').classList.contains('active')) notify(transcriptionErrors.get(projectId), true);
   } finally {
     transcriptionTasks.delete(logicalId);
@@ -1355,7 +1540,7 @@ $('silence-apply').addEventListener('click', async () => {
     if (job) {
       const project = job.result;
       $('silence-dialog').close();
-      await loadProject(project, { captions: project.captions, name: project.name.replace(/\.mp4$/i, ''), style, language, current: 0 });
+      await transition(() => loadProject(project, {changes:{ captions: project.captions, name: project.name.replace(/\.mp4$/i, ''), style, language, current: 0 }}));
       setTab(false);
       notify('Silencios eliminados. El video y los subtítulos ya están sincronizados.');
     } else $('silence-summary').textContent = 'Corte cancelado. Se conserva la versión anterior.';
@@ -1406,7 +1591,7 @@ async function restoreOriginal() {
   activity.start({title:original.name, stage:'Restaurando el video original…', focused});
   try {
     const project = await json('/api/projects/' + encodeURIComponent(original.id));
-    await loadProject(project, { name: original.name, captions: original.captions, style, language, current: 0 });
+    await transition(() => loadProject(project, {changes:{ name: original.name, captions: original.captions, style, language, current: 0 }}));
     setTab(false);
     restoreFocus = activity.finish();
     notify('Se restauraron el video y los subtítulos anteriores al corte.');
@@ -1521,6 +1706,7 @@ document.querySelectorAll('[data-close]').forEach((button) => button.addEventLis
 }));
 
 document.addEventListener('keydown', (event) => {
+  if (view !== 'editor') return;
   if (document.querySelector('.editor-grid').inert) return;
   if (event.target.closest('input,textarea,select') || document.querySelector('dialog[open]')) return;
   if (event.code === 'Space' && !event.target.closest('button,a')) {
@@ -1551,95 +1737,151 @@ setupFontPicker({
   apply:patchStyle,
 });
 
-// A retry left from an earlier failure would load an outdated video over later work.
-async function openFromLibrary(...project) {
-  await loadProject(...project);
-  if (!state.importing) activity.finish();
-}
-
-setupLibrary({
-  element:$('projects-dialog'), request:json, flush:async () => { video.pause(); save(); await saver.flush(); },
-  open:async document => openFromLibrary(await json('/api/projects/' + document.mediaId),document,{saveChanges:false}),
-  importNew:() => { importTarget = null; $('video-input').click(); },
-  importInto:(row,mode) => { importTarget = {projectId:row.projectId,mode}; $('video-input').click(); },
-  current:() => state.project?.projectId,
-  busy:id => transcriptionTasks.has(id) || (id === state.project?.projectId && Boolean(state.exporting || state.silencing)),
-  notify,
-  fallback:async () => { await openFromLibrary(await json('/api/projects/demo')); },
+library = setupLibrary({
+  request:json, serialize, icon,
+  prepare:async id => (await recoverDocument(id)).document,
+  open:openProject,
+  openExample:() => openProject('demo'),
+  importNew:origin => chooseVideo(null, origin),
+  importInto:(row, mode, origin) => chooseVideo({projectId:row.projectId, mode}, origin),
+  changed:document => {
+    cacheSaved(document);
+    const closed = document.archived || document.deleted;
+    if (closed && lastProject?.projectId === document.projectId) lastProject = null;
+    else if (lastProject?.projectId === document.projectId) remember(document);
+    if (state.project?.projectId !== document.projectId) return;
+    if (closed) { closeProject(); return; }
+    // Only the name and the revision change: the undo history remains.
+    saver.register(document);
+    state.name = document.name;
+    projectTitle();
+  },
+  last:() => lastProject,
+  busy:id => transcriptionTasks.has(id),
+  locked:leaveBlocked,
+  visible:() => view === 'projects',
+});
+$('projects-button').addEventListener('click', goProjects);
+document.querySelector('.brand').addEventListener('click', event => {
+  if (event.ctrlKey || event.shiftKey || event.metaKey) return;
+  event.preventDefault();
+  goProjects();
 });
 
 setupUpdates({
-  canInstall:() => ({allowed:Boolean(state.project)&&!state.importing&&!state.generating&&!state.exporting&&!state.silencing&&!transcriptionTasks.size,message:'Espera a que terminen las importaciones, transcripciones, cortes o exportaciones de tus proyectos.'}),
-  flush:async () => {video.pause();save();await saver.flush();},
-  lockEditor:locked => {state.updating=locked;$('workspace').inert=locked;document.querySelector('.topbar').inert=locked;$('update-banner').inert=locked;renderButtons();},
+  canInstall:() => ({allowed:!state.importing&&!state.generating&&!state.exporting&&!state.silencing&&!transcriptionTasks.size&&!library.working(),message:'Espera a que terminen las importaciones, transcripciones, cortes o exportaciones de tus proyectos.'}),
+  flush:() => transition(() => {}),
+  lockEditor:locked => {
+    state.updating=locked;
+    for (const node of [document.querySelector('main'),document.querySelector('.topbar'),$('update-banner')]) node.inert=locked;
+    renderButtons();
+  },
 });
 
+// The browser copy of a document that is already on disk.
+function cacheSaved(document) {
+  const data = {...document, id:document.mediaId, storageVersion:2, dirty:false};
+  store(draftKey(document.projectId), data);
+  const active = readStored(stateKey);
+  if (active && (active.projectId ?? active.id) === document.projectId) store(stateKey, data);
+}
+
+const putEditor = (id, body) => json(editorUrl(id), {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+
+// The draft of version 1.4 in this browser, if it was never migrated.
+function legacyDraft(document = null) {
+  const active = readStored(stateKey);
+  const current = active?.id && !active.storageVersion ? active : null;
+  if (!document) return current;
+  const ids = [document.projectId, document.mediaId, ...document.mediaRevisions ?? []];
+  if (ids.includes(current?.id)) return current;
+  // Opening another project first replaces the active draft, but its copy remains.
+  if (document.revision || document.generation) return null;
+  return ids.map(id => readStored('subtexto-legacy-backup-v2:' + id)).find(Boolean) ?? null;
+}
+async function migrateLegacy(draft) {
+  const id = draft.id;
+  // Preserve the original browser draft before the one-time migration.
+  if (!localStorage.getItem(stateKey + '-backup')) store(stateKey + '-backup', draft);
+  store('subtexto-legacy-backup-v2:' + id, draft);
+  const {revision} = await json(editorUrl(id));
+  const document = await putEditor(id, {...draft, mediaId:id, revision, migration:true});
+  if (legacyDraft()?.id === id) store(stateKey, {...document, id:document.mediaId, storageVersion:2, dirty:false});
+  cacheSaved(document);
+  return document;
+}
+
+// Brings to the disk what only the browser kept after an interruption. Opening a project
+// also resolves conflicts: the disk wins and the draft is returned, already copied apart.
+async function recoverDocument(id, {opening = false, conflict = null} = {}) {
+  let document = await json(editorUrl(id));
+  const legacy = legacyDraft(document);
+  if (legacy && !document.archived && !document.deleted) {
+    try { return {document:await migrateLegacy(legacy)}; }
+    catch (error) {
+      if (opening && !(error.status && window.confirm('No se pudo recuperar el borrador anterior: ' + error.message + '\n¿Abrir la versión del disco? El borrador se conserva aparte.'))) throw error;
+      return {document};
+    }
+  }
+  const active = readStored(stateKey);
+  const draft = conflict ?? readStored(draftKey(document.projectId)) ?? (active?.projectId === document.projectId ? active : null);
+  if (draft?.storageVersion !== 2 || draft.projectId !== document.projectId) return {document};
+  const apart = (kind, message) => {
+    if (!store('subtexto-' + kind + '-v2:' + document.projectId + ':' + Date.now(), draft) && draft.mediaId !== document.mediaId) {
+      throw new Error('No se pudo conservar una copia del borrador. Libera espacio e inténtalo de nuevo.');
+    }
+    cacheSaved(document);
+    notify(message + (draft.mediaId === document.mediaId ? ' Con Deshacer recuperas tu borrador.' : ' Se conserva una copia de tu borrador en este equipo.'), true);
+    return {document, draft};
+  };
+  if (conflict) return document.archived || document.deleted ? {document} : apart('conflict', 'Se cargó la versión del disco.');
+  if ((draft.generation ?? 0) !== (document.generation ?? 0)) {
+    return opening ? apart('recovery', 'Se recuperó un respaldo del disco.') : {document};
+  }
+  if (!draft.dirty || document.archived || document.deleted) return {document};
+  const own = draft.writerId && draft.writerId === document.writerId;
+  if (own && document.sequence >= draft.sequence) return {document};
+  if (draft.revision !== document.revision && !own) {
+    return opening ? apart('conflict', 'Se abrió el guardado más reciente del disco.') : {document};
+  }
+  try {
+    document = await putEditor(document.projectId, {...draft, revision:document.revision});
+  } catch (error) {
+    if (!opening) return {document};
+    // The write may have reached the disk even if its answer did not arrive.
+    const latest = await json(editorUrl(id));
+    if (!draft.writerId || latest.writerId !== draft.writerId || latest.sequence < draft.sequence) {
+      if (!error.status || !window.confirm('No se pudo guardar el borrador recuperado: ' + error.message + '\n¿Abrir la última versión del disco? El borrador se conservará aparte.')) throw error;
+      return apart('recovery', 'Se abrió la última versión del disco.');
+    }
+    document = latest;
+  }
+  cacheSaved(document);
+  return {document};
+}
+
 async function start() {
-  renderButtons();
   json('/api/status').then(({ windowsDownload }) => {
     $('download-windows').hidden = !windowsDownload;
   }).catch(() => {});
-  let previous;
-  try { previous = JSON.parse(localStorage.getItem(stateKey)); } catch { previous = null; }
-  try {
-    const session = await json('/api/session').catch(() => ({id:previous?.id || 'demo'}));
-    const legacyDraft = previous && !previous.storageVersion;
-    const id = legacyDraft ? previous.id : session.persisted === false ? (previous?.id || 'demo') : (session.id || previous?.id || 'demo');
-    let document = await json('/api/projects/' + encodeURIComponent(id) + '/editor');
-    if (!legacyDraft) {
-      try {
-        const cached = JSON.parse(localStorage.getItem('subtexto-draft-v2:' + document.projectId));
-        if (cached?.storageVersion === 2 && cached.projectId === document.projectId) previous = cached;
-        else if (previous?.projectId !== document.projectId) previous = null;
-      } catch { previous = null; }
-    }
-    if (previous && !previous.storageVersion) {
-      // Preserve the original browser draft before the one-time migration.
-      try {
-        if (!localStorage.getItem(stateKey + '-backup')) localStorage.setItem(stateKey + '-backup', JSON.stringify(previous));
-        localStorage.setItem('subtexto-legacy-backup-v2:' + id, JSON.stringify(previous));
-      } catch {}
-      document = await json('/api/projects/' + encodeURIComponent(id) + '/editor', {
-        method:'PUT', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({...previous, mediaId:id, revision:document.revision, migration:true}),
-      });
-    } else if (previous && previous.projectId === document.projectId && (previous.generation ?? 0) !== (document.generation ?? 0)) {
-      try { localStorage.setItem('subtexto-recovery-v2:' + Date.now(), JSON.stringify(previous)); } catch {}
-      notify('Se recuperó un respaldo del disco. La copia anterior del navegador se conserva por separado.', true);
-    } else if (previous?.dirty && previous.projectId === document.projectId) {
-      const ownEarlierWrite = previous.writerId && previous.writerId === document.writerId && previous.sequence > document.sequence;
-      if (previous.revision === document.revision || ownEarlierWrite) {
-        try {
-          document = await json('/api/projects/' + encodeURIComponent(id) + '/editor', {
-            method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...previous, revision:document.revision}),
-          });
-        } catch (error) {
-          const latest = await json('/api/projects/' + encodeURIComponent(id) + '/editor');
-          if (latest.writerId !== previous.writerId || latest.sequence < previous.sequence) throw error;
-          document = latest;
-        }
-      } else {
-        const alreadySaved = previous.writerId && previous.writerId === document.writerId && document.sequence >= previous.sequence;
-        if (!alreadySaved) {
-          try { localStorage.setItem('subtexto-conflict-v2:' + previous.projectId + ':' + Date.now(), JSON.stringify(previous)); } catch {}
-          notify('Se abrió el guardado más reciente del disco. El borrador pendiente se conserva en la caché del proyecto.', true);
-        }
-      }
-    }
-    const project = await json('/api/projects/' + encodeURIComponent(document.mediaId));
-    await loadProject(project, document, {saveChanges:false});
-  } catch (error) {
-    if (previous) {
-      try { localStorage.setItem('subtexto-recovery-v2:' + Date.now(), JSON.stringify(previous)); } catch {}
-    }
-    notify('No se pudo abrir el proyecto guardado. ' + error.message, true);
-    try { await loadProject(await json('/api/projects/demo')); }
-    catch (error) { notify(error.message, true); }
-  }
-  if (!state.project) {
-    $('import-button').disabled = false;
-    $('save-status').hidden = true;
-  }
+  await serialize(async () => {
+    // The last project, from the disk or from the browser if there is no session yet.
+    const legacy = legacyDraft();
+    const session = await json('/api/session').catch(() => ({persisted:false}));
+    const previous = legacy?.id ?? (session.persisted === false ? readStored(stateKey)?.id : session.id);
+    if (legacy) await migrateLegacy(legacy).catch(error => {
+      // Its project no longer exists: the copies made before migrating remain.
+      if (error.status === 404) localStorage.removeItem(stateKey);
+      notify('No se pudo recuperar el borrador anterior; se conserva en este equipo. ' + error.message, true);
+    });
+    const drafts = Object.keys(localStorage).filter(key => key.startsWith(draftKey(''))).map(readStored).filter(draft => draft?.dirty);
+    for (const draft of drafts) await recoverDocument(draft.projectId).catch(() => {});
+    if (!previous) return;
+    const document = await json(editorUrl(previous)).catch(() => null);
+    if (document && !document.archived && !document.deleted) remember(document);
+  }).catch(() => {});
+  library.show();
 }
 
+showView('projects');
 start();
