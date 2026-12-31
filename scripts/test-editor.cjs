@@ -36,15 +36,27 @@ async function exportVideo(project,mode,captions=sample,font='georgia',style={})
   }
   throw new Error('Exportación demorada: '+mode);
 }
-function frame(file,time) {
+function frame(file,time,width=640,height=360) {
   const pixels=execFileSync(ffmpeg,['-v','error','-ss',String(time),'-i',file,'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','pipe:1'],{windowsHide:true,maxBuffer:1024*1024});
-  let count=0,yellow=0,left=640,right=0,top=360,bottom=0,highlightX=0;
+  let count=0,yellow=0,left=width,right=0,top=height,bottom=0,highlightX=0;
   for(let i=0;i<pixels.length;i+=3){
-    const r=pixels[i],g=pixels[i+1],b=pixels[i+2],x=(i/3)%640,y=Math.floor(i/3/640);
+    const r=pixels[i],g=pixels[i+1],b=pixels[i+2],x=(i/3)%width,y=Math.floor(i/3/width);
     if(r>180&&g>180){count++;left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}
     if(r>180&&g>180&&b<100){yellow++;highlightX+=x;}
   }
   return { count,yellow,left,right,top,bottom,centerX:(left+right)/2,centerY:(top+bottom)/2,highlightX:yellow?highlightX/yellow:0 };
+}
+// The exported glyphs must have the size and position that the preview gives them.
+async function matchesPreview(page,font,video,style,width,height) {
+  const expected=await page.evaluate(async({font,size})=>{
+    const context=document.createElement('canvas').getContext('2d');context.font=font.weight+' '+size+'px "'+font.family+'"';
+    await document.fonts.load(context.font);
+    const box=context.measureText('Hola mundo');
+    return {width:box.actualBoundingBoxLeft+box.actualBoundingBoxRight,offset:(box.fontBoundingBoxAscent-box.fontBoundingBoxDescent-box.actualBoundingBoxAscent+box.actualBoundingBoxDescent)/2};
+  },{font,size:height*style.size/100});
+  const actual=frame(video,0.4,width,height);
+  assert(Math.abs(actual.right-actual.left-expected.width)<4+expected.width*.03,font.family+' '+width+'x'+height+' width '+JSON.stringify({actual,expected}));
+  assert(Math.abs(actual.centerY-height*style.y/100-expected.offset)<3,font.family+' '+width+'x'+height+' position '+JSON.stringify({actual,expected}));
 }
 async function main(){
   await ready;
@@ -58,7 +70,7 @@ async function main(){
   await page.locator('#style-tab').click();
   assert.equal(await page.locator('.caption-word.active').innerText(),'Hola');
   assert.equal(await page.locator('#caption-font').inputValue(),'georgia');
-  assert.equal(await page.locator('#caption-font option').count(),14);
+  assert.equal(await page.locator('#caption-font option').count(),22);
   assert(await page.locator('#word-timing-hint').isHidden());
   const stored=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('subtexto-project-v1')));
   const before=(await stored()).style;
@@ -163,6 +175,10 @@ async function main(){
     assert(loaded,'Web font did not load: '+font.family);
     const rendered=await exportVideo(project,'phrase',sample,font.id);
     assert(frame(rendered,0.4).count>100,font.family);
+    if(font.export){
+      const large={size:9,x:50,y:35};
+      await matchesPreview(page,font,await exportVideo(project,'phrase',sample,font.id,large),large,640,360);
+    }
     const pixels=execFileSync(ffmpeg,['-v','error','-ss','0.4','-i',rendered,'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','pipe:1'],{windowsHide:true,maxBuffer:1024*1024});
     shapes.add(createHash('sha256').update(pixels).digest('hex'));
     const folder=fs.readdirSync(path.join(output,'jobs')).map(id=>path.join(output,'jobs',id)).find(dir=>fs.existsSync(path.join(dir,'fonts',font.file)));
@@ -170,11 +186,11 @@ async function main(){
     assert.equal(createHash('sha256').update(fs.readFileSync(path.join(folder,'fonts',font.file))).digest('hex'),font.sha256);
   }
   assert.equal(shapes.size,fontCatalog.length,'Font exports fell back to the same face');
-  console.log('PASS: ocho fuentes locales cargan en navegador y producen MP4 distintos usando sus mismos archivos');
+  console.log('PASS: las fuentes locales cargan en navegador y producen MP4 distintos usando sus mismos archivos');
   const pickerBefore=await stored();
   await page.setViewportSize({width:1440,height:1700});await page.locator('#browse-fonts').click();
   await page.evaluate(()=>document.fonts.ready);
-  assert.equal(await page.locator('.font-card').count(),14);
+  assert.equal(await page.locator('.font-card').count(),22);
   await page.locator('#font-sample-text').fill('¡Tu historia merece verse bien!');
   await page.locator('#font-dialog').screenshot({path:path.join(output,'font-comparison.png')});
   assert.deepEqual((await stored()).captions,pickerBefore.captions);
@@ -182,7 +198,7 @@ async function main(){
   await page.locator('.font-card[data-font=lilitaone]').click();
   const picked=await stored();assert.equal(picked.style.font,'lilitaone');
   assert.equal(picked.style.mode,pickerBefore.style.mode);assert.equal(picked.style.x,pickerBefore.style.x);assert.equal(picked.style.y,pickerBefore.style.y);
-  for(const design of ['headline','podcast','social','minimal']){
+  for(const design of ['comic','urban','brush','retro','headline','podcast','social','minimal']){
     await page.locator('[data-design='+design+']').click();
     assert.equal(await page.locator('[data-design='+design+']').getAttribute('aria-pressed'),'true');
     const styled=await stored();assert.deepEqual(styled.captions,pickerBefore.captions);
@@ -209,7 +225,11 @@ async function main(){
   const verticalOutput=await exportVideo({id:verticalStyled.id},'phrase',verticalStyled.captions,verticalStyled.style.font,verticalStyled.style);
   const verticalPixels=execFileSync(ffmpeg,['-v','error','-ss','0.5','-i',verticalOutput,'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','pipe:1'],{windowsHide:true,maxBuffer:1024*1024});
   assert.equal(verticalPixels.length,360*640*3);assert(verticalPixels.filter(channel=>channel>180).length>300);
-  assert.deepEqual(errors,[]);console.log('PASS: arrastre dentro de un video vertical 9:16');
+  for(const font of fontCatalog.filter(font=>font.export)){
+    const style={size:5,x:50,y:60};
+    await matchesPreview(page,font,await exportVideo({id:verticalStyled.id},'phrase',sample,font.id,style),style,360,640);
+  }
+  assert.deepEqual(errors,[]);console.log('PASS: arrastre dentro de un video vertical 9:16 y fuentes nuevas iguales en vista previa y MP4');
   console.log('Resultados: '+output);
 }
 main().catch(async error=>{await captureFailure(browser,output,error);console.error(error.stack);process.exitCode=1;}).finally(async()=>{

@@ -24,11 +24,11 @@ o final. El centro mueve el bloque completo. Las palabras reconocidas conservan
 su sincronía al recortar y volver a extender el borde. Los tiradores admiten flechas
 de teclado y cada gesto puede deshacerse.
 
-En **Explorar fuentes con mi texto** puedes comparar ocho familias incluidas y las
-seis opciones anteriores sobre el mismo fotograma. La galería prioriza las fuentes
-de lectura. Los diseños Compacto, Lectura con fondo, Editorial y Lectura limpia
-ajustan familia, tamaño y fondo sin cambiar el modo de aparición, la posición,
-el texto ni los tiempos. Consulta [fuentes y licencias](docs/FONTS.md).
+En **Explorar fuentes con mi texto** puedes comparar 16 familias incluidas y las
+seis opciones del sistema sobre el mismo fotograma. La galería prioriza las fuentes
+de lectura. Los diseños Compacto, Lectura con fondo, Editorial, Lectura limpia,
+Cómic, Urbano, Pincel y Retro ajustan familia, tamaño y fondo sin cambiar el modo
+de aparición, la posición, el texto ni los tiempos. Consulta [fuentes y licencias](docs/FONTS.md).
 
 En el escritorio Windows, **Revisar actualizaciones** consulta GitHub Releases.
 La barra superior avisa si hay una versión nueva. Puedes descargarla, cancelar o

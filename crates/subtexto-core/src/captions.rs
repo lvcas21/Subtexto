@@ -309,11 +309,13 @@ pub fn to_ass(captions: &[Caption], style: &Style, width: f64, height: f64) -> S
     } else {
         0
     };
-    let mut result = format!("[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\nPlayResX: {width}\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Caption,{},{:.2},&H00FFFFFF,&H00FFFFFF,&H20141017,&H30141017,{bold},0,0,0,100,100,0,0,{border},{outline},0,5,{margin},{margin},0,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n", style.font, 720. * style.size / 100.);
+    let size = 720. * style.size / 100.;
+    let metrics = crate::fonts::metrics(style.font);
+    let mut result = format!("[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\nPlayResX: {width}\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Caption,{},{:.2},&H00FFFFFF,&H00FFFFFF,&H20141017,&H30141017,{bold},0,0,0,100,100,0,0,{border},{outline},0,5,{margin},{margin},0,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n", style.font, size * metrics.scale);
     let position = format!(
         "{{\\an5\\pos({:.2},{:.2})}}",
         style.x * width as f64 / 100.,
-        style.y * 7.2
+        style.y * 7.2 - metrics.shift * size
     );
     for (layer, caption) in captions.iter().enumerate() {
         let events = if style.mode == "word" {
@@ -483,6 +485,22 @@ mod tests {
         assert_eq!(words[0].start, 1.);
         assert_eq!(words[1].end, 3.);
         assert!((words[0].end - (1. + 8. / 9.)).abs() < 1e-9);
+    }
+    #[test]
+    fn export_metrics_match_the_preview_only_where_the_catalog_defines_them() {
+        let ass = |font: &str| {
+            let style = normalize_style(&json!({"font":font,"size":5,"x":50,"y":50}));
+            to_ass(&[caption()], &style, 1280., 720.)
+        };
+        let bangers = ass("bangers");
+        assert!(bangers.contains("Style: Caption,Bangers,63.25,"));
+        assert!(bangers.contains("\\pos(640.00,353.83)"));
+        // Earlier fonts keep the size and position of already exported projects.
+        for (id, family) in [("poppins", "Poppins"), ("arial", "Arial")] {
+            let earlier = ass(id);
+            assert!(earlier.contains(&format!("Style: Caption,{family},36.00,")));
+            assert!(earlier.contains("\\pos(640.00,360.00)"));
+        }
     }
     #[test]
     fn ass_modes_preserve_position_font_and_active_word_timing() {

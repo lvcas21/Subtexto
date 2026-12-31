@@ -11,6 +11,24 @@ pub struct Font {
     pub family: String,
     pub weight: u16,
     pub file: String,
+    #[serde(default)]
+    pub export: Metrics,
+}
+/// libass scales a font by its Windows line height and centers that line, while
+/// the browser uses the em square. In ems: the size factor and the offset that
+/// make the export match the preview. Fonts without them keep the ASS default.
+#[derive(Clone, Copy, Deserialize)]
+pub struct Metrics {
+    pub scale: f64,
+    pub shift: f64,
+}
+impl Default for Metrics {
+    fn default() -> Self {
+        Self {
+            scale: 1.,
+            shift: 0.,
+        }
+    }
 }
 pub fn catalog() -> &'static [Font] {
     static CATALOG: OnceLock<Vec<Font>> = OnceLock::new();
@@ -53,6 +71,13 @@ pub fn weight(family: &str) -> u16 {
         .find(|font| font.family == family)
         .map(|font| font.weight)
         .unwrap_or(if family == "Impact" { 400 } else { 700 })
+}
+pub fn metrics(family: &str) -> Metrics {
+    catalog()
+        .iter()
+        .find(|font| font.family == family)
+        .map(|font| font.export)
+        .unwrap_or_default()
 }
 pub async fn prepare(family: &str, directory: &Path) -> Result<()> {
     tokio::fs::create_dir_all(directory.join("fonts")).await?;

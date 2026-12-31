@@ -5,11 +5,17 @@ export const DESIGNS = [
   {id:'podcast',label:'Lectura con fondo',style:{font:'poppins',preset:'box',size:5.5}},
   {id:'social',label:'Editorial',style:{font:'patuaone',preset:'classic',size:5}},
   {id:'minimal',label:'Lectura limpia',style:{font:'poppins',preset:'classic',size:4.5}},
+  {id:'comic',label:'Cómic',style:{font:'bangers',preset:'classic',size:7.5}},
+  {id:'urban',label:'Urbano',style:{font:'russoone',preset:'classic',size:5.5}},
+  {id:'brush',label:'Pincel',style:{font:'pacifico',preset:'classic',size:6.5}},
+  {id:'retro',label:'Retro',style:{font:'shrikhand',preset:'classic',size:6}},
 ];
 const groups = [
   ['Lectura',['poppins','barlowcondensed','patuaone']],
-  ['Titulares',['anton','bebasneue','archivoblack']],
-  ['Expresivas',['lilitaone','alfaslabone']],
+  ['Titulares',['anton','bebasneue','archivoblack','sigmarone','russoone']],
+  ['Expresivas',['bangers','shrikhand','lilitaone','alfaslabone']],
+  ['Manuscritas',['pacifico','caveatbrush']],
+  ['Temáticas',['blackopsone','pressstart2p']],
   ['Del sistema',['arial','verdana','georgia','trebuchet','courier','impact']],
 ];
 

@@ -1,6 +1,6 @@
 # Fuentes de subtítulos
 
-La aplicación incluye ocho familias adicionales, sin descargas durante la edición:
+La aplicación incluye 16 familias adicionales, sin descargas durante la edición:
 
 | Familia | Peso incluido | Uso visual |
 | --- | --- | --- |
@@ -12,10 +12,18 @@ La aplicación incluye ocho familias adicionales, sin descargas durante la edici
 | Lilita One | 400 | Texto redondeado y expresivo |
 | Alfa Slab One | 400 | Titulares con remates gruesos |
 | Patua One | 400 | Texto con remates suaves |
+| Bangers | 400 | Cómic inclinado, solo mayúsculas |
+| Sigmar One | 400 | Titulares extragruesos, solo mayúsculas |
+| Russo One | 400 | Tecnología y deportes |
+| Pacifico | 400 | Pincel redondeado |
+| Caveat Brush | 400 | Rotulador informal |
+| Shrikhand | 400 | Retro con curvas |
+| Black Ops One | 400 | Acción, estilo militar |
+| Press Start 2P | 400 | Videojuego de 8 bits |
 
 Se conservan las seis opciones anteriores y sus identificadores para abrir proyectos
-antiguos. Las fuentes antiguas usan las instaladas en el sistema; las ocho nuevas
-utilizan archivos incluidos. El estilo de proyectos existentes no cambia.
+antiguos. Las fuentes antiguas usan las instaladas en el sistema; las 16
+adicionales utilizan archivos incluidos. El estilo de proyectos existentes no cambia.
 
 El catálogo compartido está en `ui/assets/fonts/catalog.json`. Registra archivo,
 familia, peso, procedencia con revisión fija y SHA-256. Los archivos TTF permanecen
@@ -26,21 +34,34 @@ La vista previa carga los TTF locales mediante `fonts.css`. Rust incrusta esos m
 archivos y extrae la fuente seleccionada dentro del trabajo de exportación;
 FFmpeg/libass la carga mediante `fontsdir=fonts`. Los pesos 400 se exportan sin negrita
 sintética y los 700 con el peso correspondiente. No se instalan fuentes globalmente.
+
+libass calcula el tamaño con la altura de línea de Windows de cada fuente y el
+navegador con el cuadratín. Las ocho familias añadidas en 1.6 guardan en `export`
+la escala y el desplazamiento vertical, en cuadratines, que igualan el MP4 con la
+vista previa. Se obtienen de las tablas `OS/2`, `hhea` y `head` del propio archivo.
+Las demás fuentes no llevan ese ajuste, por lo que su MP4 sale con un texto menor
+que el de la vista previa. En todas, el interlineado de varias líneas puede ser
+mayor en el MP4.
+
 El instalador incluye también archivos y licencias en `licenses/subtitle-fonts`.
 
-Los tests comprueban hashes, licencias, peso TrueType y caracteres españoles.
+Los tests comprueban hashes, licencias, peso TrueType, medidas de exportación y
+caracteres españoles.
 La prueba de navegador carga cada familia y exporta un MP4 real con ella, verifica
-que recibió el mismo TTF y que las ocho familias producen imágenes distintas.
+que recibió el mismo TTF y que las familias producen imágenes distintas. Con las
+ocho de 1.6 compara además tamaño y posición en horizontal y vertical.
 
 ## Selector y diseños
 
-La galería agrupa las familias por Lectura, Titulares, Expresivas y Sistema.
+La galería agrupa las familias por Lectura, Titulares, Expresivas, Manuscritas,
+Temáticas y Sistema.
 Permite buscar por nombre y comparar un texto editable sobre el mismo fotograma
 del video activo. Ese texto de muestra no modifica los subtítulos.
 
-La preferencia confirmada es priorizar estilos sobrios y legibles. La primera fila
-destaca Poppins, Barlow Condensed y Patua One. Los cuatro diseños son Compacto,
-Lectura con fondo, Editorial y Lectura limpia. Cambian únicamente familia, tamaño
+La primera fila mantiene los estilos sobrios: Poppins, Barlow Condensed y Patua One.
+En 1.6 se añaden opciones vistosas elegidas por el propietario después de comparar
+muestras. Los diseños sobrios son Compacto, Lectura con fondo, Editorial y Lectura
+limpia; los vistosos son Cómic, Urbano, Pincel y Retro. Cambian únicamente familia, tamaño
 y fondo; conservan el modo de aparición, el resaltado elegido, la posición y todos
 los textos y tiempos. Admiten deshacer/rehacer y guardado por proyecto.
 
