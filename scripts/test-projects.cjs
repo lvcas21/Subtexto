@@ -35,6 +35,26 @@ const cardOf=(page,id)=>page.locator('.library-project[data-project-id="'+id+'"]
 async function openCard(page,id){await cardOf(page,id).getByRole('button',{name:'Abrir',exact:true}).click();await page.locator('#workspace').waitFor({state:'visible'});}
 async function fits(page){assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'desplazamiento horizontal');}
 
+// The logo stays in the corner of the window; the way back, in the corner of the content.
+const logo=page=>page.locator('.brand').boundingBox();
+async function placement(page){
+  for(const [width,height] of [[2560,1200],[1920,1080],[1366,860],[760,600],[380,300]]){
+    await page.setViewportSize({width,height});await page.evaluate(()=>scrollTo(0,0));await fits(page);
+    const editor=await logo(page);assert(editor.x<=20,'logo en la esquina: '+editor.x);
+    const {box,left,top,over}=await page.evaluate(()=>{
+      const rect=id=>document.querySelector(id).getBoundingClientRect(),main=document.querySelector('#workspace');
+      const nodes=['.brand','.project-top','#check-updates','#import-button','#export-button'].map(rect).filter(r=>r.width);
+      return {box:rect('#projects-button').toJSON(),left:main.getBoundingClientRect().left,top:main.getBoundingClientRect().top,
+        over:nodes.some((r,i)=>i&&r.left<nodes[i-1].right-.5)||nodes.at(-1).right>innerWidth};
+    });
+    assert(Math.abs(box.left-left)<1&&box.top-top<30,'volver en la esquina del contenido '+width);assert(!over,'cabecera superpuesta '+width);
+    if(width>=760)assert((await page.locator('.editor-grid').boundingBox()).y<190,'altura del editor '+width);
+    await enterProjects(page);await page.evaluate(()=>scrollTo(0,0));assert.deepEqual(await logo(page),editor,'el logo no se mueve '+width);
+    await enterEditor(page);
+  }
+  await page.keyboard.press('Shift+Tab');assert.equal(await focused(page),'projects-button');
+}
+
 async function emptyStart(){
   browser=await chromium.launch(browserOptions);
   const page=await browser.newPage();await page.context().tracing.start({screenshots:true,snapshots:true});
@@ -91,6 +111,7 @@ async function views(file){
   await openCard(page,c);await ready(page,c);
   await page.setViewportSize({width:760,height:600});await fits(page);await shot(page,'editor-760x600');
   await page.setViewportSize({width:380,height:300});await fits(page);await page.setViewportSize({width:1280,height:800});await shot(page,'editor');
+  await placement(page);await page.setViewportSize({width:1280,height:800});
   // Leaves with the field still focused: the edit is on disk before the view changes.
   await $('project-name').fill('Canción final');await text().fill('Editado C');
   await page.locator('.brand').click();await $('projects-view').waitFor({state:'visible'});

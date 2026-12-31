@@ -26,7 +26,6 @@
       </div>
       <div class="top-actions">
         <button id="check-updates" class="button plain" type="button" disabled><i data-icon="download"></i><span>Revisar actualizaciones</span></button>
-        <button id="projects-button" class="button secondary" type="button" data-view="editor" hidden><i data-icon="back"></i><span><span class="wide-label">Volver a </span>Proyectos</span></button>
         <button id="import-button" class="button secondary" type="button" data-view="editor" hidden aria-label="Importar video" title="Importar video"><i data-icon="upload"></i><span>Importar video</span></button>
         <button id="export-button" class="button primary" type="button" data-view="editor" hidden><i data-icon="download"></i><span>Exportar</span></button>
       </div>
@@ -67,7 +66,8 @@
     </section>
     <section id="workspace" data-view="editor" aria-labelledby="editor-heading" hidden>
     <div class="workspace-heading">
-      <div>
+      <button id="projects-button" class="button secondary" type="button"><i data-icon="back"></i><span><span class="wide-label">Volver a </span>Proyectos</span></button>
+      <div class="editor-title">
         <h1 id="editor-heading" tabindex="-1">Editor de subtítulos</h1>
         <p>Genera, edita y sincroniza los subtítulos de tu video.</p>
       </div>
