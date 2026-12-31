@@ -22,6 +22,42 @@ const LINE_HEIGHT: f64 = 1.1;
 const BOX_PADDING: f64 = 0.27;
 const BOX_SIDE: f64 = 0.34;
 
+fn word(bytes: &[u8], at: usize) -> Option<u16> {
+    let pair = bytes.get(at..at + 2)?;
+    Some(u16::from_be_bytes([pair[0], pair[1]]))
+}
+fn long(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(((word(bytes, at)? as u32) << 16) | word(bytes, at + 2)? as u32)
+}
+/// Position of a table in the TrueType directory.
+fn entry(bytes: &[u8], tag: &[u8]) -> Option<usize> {
+    (0..word(bytes, 4)? as usize)
+        .map(|index| 12 + index * 16)
+        .find(|entry| bytes.get(*entry..entry + 4) == Some(tag))
+}
+fn table(bytes: &[u8], tag: &[u8]) -> Option<usize> {
+    Some(long(bytes, entry(bytes, tag)? + 8)? as usize)
+}
+fn checksum(bytes: &[u8]) -> u32 {
+    bytes.chunks(4).fold(0, |sum: u32, part| {
+        let mut value = [0; 4];
+        value[..part.len()].copy_from_slice(part);
+        sum.wrapping_add(u32::from_be_bytes(value))
+    })
+}
+/// Updates the checksums of the changed table and of the whole file.
+fn seal(bytes: &mut [u8]) -> Option<()> {
+    let os2 = entry(bytes, b"OS/2")?;
+    let (from, length) = (table(bytes, b"OS/2")?, long(bytes, os2 + 12)? as usize);
+    let sum = checksum(bytes.get(from..from.checked_add(length)?)?);
+    bytes[os2 + 4..os2 + 8].copy_from_slice(&sum.to_be_bytes());
+    let total = table(bytes, b"head")? + 8;
+    bytes.get_mut(total..total + 4)?.fill(0);
+    let sum = 0xB1B0_AFBA_u32.wrapping_sub(checksum(bytes));
+    bytes[total..total + 4].copy_from_slice(&sum.to_be_bytes());
+    Some(())
+}
+
 /// Vertical metrics the browser uses, in ems, and where libass reads its own.
 struct Vertical {
     em: f64,
@@ -30,17 +66,8 @@ struct Vertical {
     windows: usize,
 }
 fn vertical(bytes: &[u8]) -> Option<Vertical> {
-    let word = |at: usize| {
-        let pair = bytes.get(at..at + 2)?;
-        Some(u16::from_be_bytes([pair[0], pair[1]]))
-    };
-    let table = |tag: &[u8]| {
-        (0..word(4)? as usize).find_map(|index| {
-            let entry = 12 + index * 16;
-            (bytes.get(entry..entry + 4)? == tag)
-                .then(|| Some(((word(entry + 8)? as usize) << 16) | word(entry + 10)? as usize))?
-        })
-    };
+    let word = |at| word(bytes, at);
+    let table = |tag| table(bytes, tag);
     let em = word(table(b"head")? + 18)? as f64;
     let windows = table(b"OS/2")? + 74;
     let (above, below) = (word(windows)? as f64, word(windows + 2)? as f64);
@@ -65,8 +92,8 @@ fn vertical(bytes: &[u8]) -> Option<Vertical> {
     })
 }
 /// libass derives size, line spacing and vertical centering from the Windows
-/// metrics. The copy used by one export gets those of the preview; glyphs and
-/// every other byte stay the same. Also returns the height of the background.
+/// metrics. The copy used by one export gets those of the preview; besides them
+/// only its checksums change. Also returns the height of the background.
 fn preview_lines(bytes: &[u8]) -> Option<(Vec<u8>, f64)> {
     let font = vertical(bytes)?;
     let ascent = (LINE_HEIGHT + font.ascent - font.descent) / 2.;
@@ -76,11 +103,14 @@ fn preview_lines(bytes: &[u8]) -> Option<(Vec<u8>, f64)> {
         let at = font.windows + index * 2;
         copy[at..at + 2].copy_from_slice(&units.to_be_bytes());
     }
+    seal(&mut copy)?;
     Some((copy, font.ascent + font.descent + BOX_PADDING))
 }
 /// Font that one export hands to libass.
 pub struct ExportFont {
     pub family: &'static str,
+    /// Copy of a font of this computer, which must not outlive the export.
+    borrowed: Option<PathBuf>,
     /// Height of the preview text background, in ems. `None` when no file could
     /// be read: libass then chooses the font and its own metrics.
     background: Option<f64>,
@@ -95,6 +125,11 @@ impl ExportFont {
                 size * ((height - LINE_HEIGHT) / 2.).max(0.),
             ),
             None => (size, size * BOX_SIDE, 6.),
+        }
+    }
+    pub async fn remove_system_copy(&self) {
+        if let Some(path) = &self.borrowed {
+            let _ = tokio::fs::remove_file(path).await;
         }
     }
 }
@@ -209,12 +244,16 @@ async fn prepare_from(
     let Some((family, file, (copy, background))) = found else {
         return Ok(ExportFont {
             family,
+            borrowed: None,
             background: None,
         });
     };
-    tokio::fs::write(target.join(file), copy).await?;
+    let target = target.join(file);
+    tokio::fs::write(&target, copy).await?;
+    let bundled = catalog().iter().any(|font| font.family == family);
     Ok(ExportFont {
         family,
+        borrowed: (!bundled).then_some(target),
         background: Some(background),
     })
 }
@@ -229,8 +268,18 @@ mod tests {
             let original = ASSETS.get_file(&font.file).unwrap().contents();
             let (copy, _) = preview_lines(original).unwrap();
             let at = vertical(original).unwrap().windows;
-            assert_eq!(original[..at], copy[..at], "{}", font.family);
-            assert_eq!(original[at + 4..], copy[at + 4..], "{}", font.family);
+            let sums = [
+                entry(original, b"OS/2").unwrap() + 4,
+                table(original, b"head").unwrap() + 8,
+            ];
+            for (index, (before, after)) in original.iter().zip(&copy).enumerate() {
+                let expected = [at, sums[0], sums[1]]
+                    .iter()
+                    .any(|from| (*from..from + 4).contains(&index));
+                assert!(before == after || expected, "{} {index}", font.family);
+            }
+            // Constant that every valid TrueType file adds up to.
+            assert_eq!(checksum(&copy), 0xB1B0_AFBA, "{}", font.family);
             let units = |at: usize| u16::from_be_bytes([copy[at], copy[at + 1]]) as f64;
             let source = vertical(original).unwrap();
             let line = (units(at) + units(at + 2)) / source.em;
@@ -273,5 +322,11 @@ mod tests {
         assert_eq!(font.family, "Georgia");
         assert_eq!(font.background, Some(background));
         assert_eq!(read("georgiab.ttf"), georgia);
+        // Nothing of the installed font stays in the job; bundled ones may.
+        font.remove_system_copy().await;
+        assert!(!job.path().join("fonts/georgiab.ttf").exists());
+        let font = prepare_from("Poppins", job.path(), &folders).await.unwrap();
+        font.remove_system_copy().await;
+        assert!(job.path().join("fonts/Poppins-Bold.ttf").exists());
     }
 }

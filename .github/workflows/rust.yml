@@ -124,6 +124,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: media-browser-failure
-          path: test-output/
+          path: |
+            test-output/
+            !test-output/**/fonts/**
           if-no-files-found: ignore
           retention-days: 7

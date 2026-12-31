@@ -667,8 +667,11 @@ impl Runtime {
             "+faststart",
             &output.to_string_lossy(),
         ]));
-        self.run("ffmpeg", &args, Some(directory), Some(control))
-            .await?;
+        let exported = self
+            .run("ffmpeg", &args, Some(directory), Some(control))
+            .await;
+        font.remove_system_copy().await;
+        exported?;
         Ok(output)
     }
 }
