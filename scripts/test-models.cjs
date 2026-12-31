@@ -268,6 +268,43 @@ async function main(){
       assert.equal(await $('model-detail').getAttribute('data-kind'),'');
       await act('Usar en este proyecto').waitFor();
     },
+    'el motivo de un 409 se ve y se anuncia aunque la descarga de otra ventana ya vaya por otra etapa':async()=>{
+      const reason='Este modelo ya se está descargando.';
+      await start('Etapas');await inspect('parakeet');await title('Disponible para descargar');
+      parakeet.state='extracting';speech.refuse=[409,reason];await act('Descargar').click();
+      await title('Preparando la instalación…');await shows('model-detail',reason);await said(reason);
+      parakeet.state='activating';await title('Instalando el modelo…');await shows('model-detail',reason);
+      parakeet.state='installed';await title('Descargado');await shows('model-detail',reason);
+      await option('turbo').click();await option('parakeet').click();await title('Descargado');
+      assert.doesNotMatch(await $('model-detail').innerText(),/ya se está descargando/,'el motivo se olvida al cambiar de modelo');
+    },
+    'Rehacer devuelve tal cual un modelo desconocido o la falta de modelo':async()=>{
+      for(const model of ['futuro',undefined]){
+        const c=await start('Rehacer'),file=path.join(output,'projects',c,'editor.json');parakeet.state='installed';
+        await put(await editor(c),{language:'pt'});
+        // As a later version would leave it.
+        fs.writeFileSync(file,JSON.stringify({...JSON.parse(fs.readFileSync(file)),model}));
+        await inspect('parakeet');await act('Usar en este proyecto').click();
+        await $('save-status').getByRole('button',{name:'Cargar la versión del disco'}).click();await shows('model-value','Whisper Base');
+        await $('undo').click();await saved();assert.equal((await editor(c)).model,'parakeet');
+        await $('redo').click();await saved();assert.equal((await editor(c)).model,model);assert.equal(await value(),'Whisper Base');
+        await $('undo').click();await saved();assert.equal((await editor(c)).model,'parakeet');
+      }
+    },
+    'una consulta sin respuesta caduca y se puede repetir al reabrir':async()=>{
+      await start('Sin respuesta');let release;
+      const hold=()=>{speech.held=new Promise(resolve=>{release=resolve;});const sent=page.waitForRequest('**/api/models');return sent;};
+      const sent=hold(),before=speech.requests;await inspect('parakeet');await sent;await title('Consultando Parakeet…');
+      await $('model-toggle').click();await $('model-toggle').click();await option('parakeet').click();
+      await page.evaluate(()=>fetch('/api/session'));assert.equal(speech.requests,before+1,'una sola en curso');
+      speech.held=null;await page.clock.runFor(5000);await title('Disponible para descargar');
+      // The old answer arrives late and changes nothing.
+      parakeet.state='installed';release();await page.evaluate(()=>fetch('/api/session'));await title('Disponible para descargar');
+      // Without reopening, it says so and lets try again.
+      await page.goto(origin);await page.locator('#continue-project').waitFor();parakeet.state='available';const again=hold();
+      await $('continue-project').click();await inspect('parakeet');await again;await page.clock.runFor(5000);await title('No se pudo consultar Parakeet');
+      speech.held=null;await $('model-toggle').click();await inspect('parakeet');await title('Disponible para descargar');release();
+    },
     'una sola consulta a la vez, ninguna fuera del editor, y el final de la descarga se avisa al volver':async()=>{
       await start('Consultas');let release;speech.held=new Promise(resolve=>{release=resolve;});speech.most=speech.flying=0;
       const arrived=page.waitForRequest('**/api/models');

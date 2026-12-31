@@ -88,12 +88,25 @@ test('anuncia cada etapa una vez y distingue cancelar, fallar y terminar', () =>
   assert.equal(change('cancelling', 'installed').message, 'Parakeet descargado');
   assert.equal(modelChange('parakeet', parakeet('downloading'), parakeet('available', {error:'Fallo.'})).message, 'No se pudo descargar Parakeet. Fallo.');
   // Installed by another window when asking for the download.
-  const already = {kind:'error', message:'Este modelo ya está instalado.', status:409};
-  assert.deepEqual(change('downloading', 'installed', already), {outcome:already, message:already.message, final:true});
-  assert.equal(modelDetail('parakeet', parakeet('installed'), {...other, outcome:already}).texts.at(-1), already.message);
-  assert.equal(change('downloading', 'installed', {...already, status:undefined}).message, 'Parakeet descargado');
+  assert.deepEqual(change('downloading', 'installed', {kind:'error', message:'Este modelo ya está instalado.'}), {outcome:null, message:'Parakeet descargado', final:true});
   assert.equal(change('removing', 'available').message, 'Modelo retirado');
-  const refused = {kind:'refused', message:'Otro programa está usando los archivos.'};
-  assert.equal(change('removing', 'installed', refused).message, refused.message);
-  assert.equal(modelDetail('parakeet', parakeet('installed'), {...other, outcome:refused}).texts.at(-1), refused.message);
+  // It was not removed.
+  for (const state of ['installed', 'damaged']) assert.equal(change('removing', state).message, '');
+});
+
+test('el motivo de una acción rechazada se muestra una vez en cualquier estado', () => {
+  const blocked = 'Este modelo se está usando. Espera a que termine la transcripción.';
+  const states = ['available', 'downloading', 'extracting', 'activating', 'cancelling', 'installed', 'verifying', 'damaged', 'removing'];
+  for (const note of ['Este modelo ya se está descargando.', blocked]) {
+    const outcomes = [null, {kind:'cancelled'}, {kind:'error', message:note}, {kind:'error', message:'Otro fallo.'}];
+    for (const state of states) for (const inUse of [false, true]) for (const error of [null, note, 'Otro fallo.'])
+      for (const outcome of outcomes) for (const selected of ['base', 'parakeet', 'turbo']) for (const [id, make] of [['parakeet', parakeet], ['turbo', turbo]]) {
+        const {texts} = modelDetail(id, make(state, {inUse, error}), {selected, outcome, note});
+        assert.equal(texts.filter(text => text === note).length, 1, JSON.stringify([id, state, inUse, error, outcome, selected, texts]));
+      }
+  }
+  // The advice for these failures replaces the message of the server.
+  for (const outcome of [{kind:'space', message:'No hay espacio.'}, {kind:'error', message:'Falló la conexión.'}]) {
+    assert.equal(modelDetail('parakeet', parakeet('available'), {...other, outcome, note:outcome.message}).texts.length, 1);
+  }
 });

@@ -13,7 +13,8 @@ la relación original. La restauración selecciona de nuevo los medios anteriore
 El campo `model` es opcional: `base`, `parakeet` o `turbo`. Si falta o su valor es
 desconocido se usa Whisper Base, sin reescribirlo hasta que el usuario elija otro. No
 cambia schemaVersion ni necesita migración: la versión 1.5.0 abre el proyecto, ignora el
-campo y lo conserva al guardar. Un guardado sin `model` mantiene el que había en el disco.
+campo y lo conserva al guardar. Un guardado sin `model` mantiene el que había en el disco;
+con `null` lo quita, y un valor desconocido se guarda tal cual.
 Duplicar, archivar, restaurar, cortar silencios y cambiar de video también lo conservan.
 Que el modelo no esté en el equipo no cambia la preferencia.
 

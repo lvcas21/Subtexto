@@ -1,6 +1,7 @@
 import { MODELS, knownModel, modelChange, modelDetail, optionStatus, usable, working } from './transcription-model.js';
 
 const POLL = 500;
+const PATIENCE = 5000; // An answer that takes longer is given up, so that another request can be made.
 
 // Selector of the speech model: the choice of the open project and the downloads of this computer.
 export function setupModelPicker({request, icon, notify, active, getModel, setModel}) {
@@ -10,7 +11,8 @@ export function setupModelPicker({request, icon, notify, active, getModel, setMo
   let open = false, inspected = 'base', asking = false;
   let list = null, freeBytes = null, failed = false;
   let shown = new Map(); // What the screen says of each model.
-  const outcomes = new Map();
+  const outcomes = new Map(); // How each download ended.
+  const notes = new Map(); // Why the last action on a model was refused, until the next one.
   const pending = new Map(); // Requests on their way, until a later list confirms their result.
   const own = new Set(); // Operations started in this window: followed also with the selector closed.
   let current = null, next = null, timer = null, drawn = '';
@@ -40,6 +42,7 @@ export function setupModelPicker({request, icon, notify, active, getModel, setMo
   }
   const focusDetail = () => $('model-detail-title').focus();
   function inspect(id) {
+    if (id !== inspected) notes.delete(inspected);
     inspected = id;
     asking = false;
     render();
@@ -70,7 +73,7 @@ export function setupModelPicker({request, icon, notify, active, getModel, setMo
     if (shown.get(inspected)?.inUse || !['installed', 'damaged'].includes(shown.get(inspected)?.state)) asking = false;
     const {title, texts, actions, kind, progress} = asking
       ? {title:'¿Retirar ' + name + '?', texts:['Se quitará de este equipo. Puedes descargarlo de nuevo.'], actions:[['keep', 'Conservar'], ['remove', 'Retirar modelo']], kind:''}
-      : modelDetail(inspected, shown.get(inspected), {selected:choice, freeBytes, outcome:outcomes.get(inspected), failed});
+      : modelDetail(inspected, shown.get(inspected), {selected:choice, freeBytes, outcome:outcomes.get(inspected), note:notes.get(inspected), failed});
     // Progress changes often: only another content replaces the controls, which may have the focus.
     const content = JSON.stringify([inspected, title, texts, actions, kind, Boolean(progress)]);
     if (content !== drawn) {
@@ -124,7 +127,7 @@ export function setupModelPicker({request, icon, notify, active, getModel, setMo
       node.append(mark);
     }
     node.append(label);
-    node.addEventListener('click', () => ACTIONS[action](inspected));
+    node.addEventListener('click', () => { notes.delete(inspected); ACTIONS[action](inspected); });
     return node;
   }
 
@@ -163,10 +166,13 @@ export function setupModelPicker({request, icon, notify, active, getModel, setMo
 
   async function load() {
     const answered = [...pending].filter(([, operation]) => operation.answered);
+    const patience = new AbortController(), limit = setTimeout(() => patience.abort(), PATIENCE);
     let answer = null;
-    try { answer = await request('/api/models'); } catch { /* Shown in the detail. */ }
-    failed = !answer;
-    if (!answer) {
+    try { answer = await request('/api/models', {signal:patience.signal}); } catch { /* Shown in the detail. */ }
+    clearTimeout(limit);
+    // An answer cut halfway has no list.
+    failed = !answer?.models;
+    if (failed) {
       render();
       follow();
       return false;
@@ -177,30 +183,36 @@ export function setupModelPicker({request, icon, notify, active, getModel, setMo
     return true;
   }
 
-  async function operate(id, state, method, path, failure) {
+  async function operate(id, state, method, path, failure = () => null) {
     const operation = {state, answered:false};
     pending.set(id, operation);
     own.add(id);
     outcomes.delete(id);
+    notes.delete(id);
     asking = false;
+    let note = '';
     update();
     try { await request('/api/models/' + id + path, {method}); }
     catch (error) {
       // Cancelling also ends the request that was starting the download.
-      if (pending.get(id) === operation) outcomes.set(id, failure(error));
+      if (pending.get(id) === operation) {
+        note = error.message;
+        notes.set(id, note);
+        const outcome = failure(error);
+        if (outcome) outcomes.set(id, outcome);
+      }
       // Without an answer there may not be a later list either.
       if (!error.status) { pending.delete(id); update(); }
     }
     operation.answered = true;
-    await refresh();
-    // The state did not change, so nothing else announced it.
-    const outcome = outcomes.get(id), {message} = outcome ?? {};
-    // It refused an operation that others continue: it will not explain how that one ends.
-    if (outcome?.status && working(shown.get(id))) outcomes.set(id, {...outcome, status:undefined});
-    if (message && visible() && (working(shown.get(id)) || usable(shown.get(id)))) setText($('model-status'), message);
+    // Others continue the refused download: its reason does not explain how that one ends.
+    if (await refresh() && note && working(shown.get(id))) outcomes.delete(id);
+    // A download that failed was announced with its reason.
+    if (!note || outcomes.get(id)?.message === note) return;
+    if (visible()) setText($('model-status'), id === inspected ? note + ' ' + $('model-detail-title').textContent : MODELS[id].name + ': ' + note);
+    else notify(note, true);
   }
 
-  const refused = error => ({kind:'refused', message:error.message});
   const ACTIONS = {
     use(id) {
       setModel(id);
@@ -208,9 +220,9 @@ export function setupModelPicker({request, icon, notify, active, getModel, setMo
       setText($('model-status'), 'Modelo elegido: ' + MODELS[id].name);
     },
     'use-base':() => ACTIONS.use('base'),
-    download:id => operate(id, 'downloading', 'POST', '/download', error => error.status === 507 ? {kind:'space'} : {kind:'error', message:error.message, status:error.status}),
-    cancel:id => operate(id, 'cancelling', 'DELETE', '/download', refused),
-    remove:id => operate(id, 'removing', 'DELETE', '', refused),
+    download:id => operate(id, 'downloading', 'POST', '/download', error => error.status === 507 ? {kind:'space', message:error.message} : {kind:'error', message:error.message}),
+    cancel:id => operate(id, 'cancelling', 'DELETE', '/download'),
+    remove:id => operate(id, 'removing', 'DELETE', ''),
     'ask-remove'() { asking = true; render(); },
     keep() { asking = false; render(); },
     refresh,
@@ -222,6 +234,7 @@ export function setupModelPicker({request, icon, notify, active, getModel, setMo
   }
   function close() {
     open = false;
+    notes.clear();
     render();
     toggle.focus();
   }
@@ -240,6 +253,7 @@ export function setupModelPicker({request, icon, notify, active, getModel, setMo
     // Another project is on screen: its choice, without the selector of the previous one.
     reset() {
       open = asking = false;
+      notes.clear();
       inspected = selected();
       setText($('model-status'), '');
       render();

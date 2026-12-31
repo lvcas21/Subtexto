@@ -139,8 +139,9 @@ panel en `ui/model-picker.js`.
 - Hay una sola consulta en curso, y ninguna periódica fuera del editor. Una descarga
   continúa en Proyectos; su final se consulta y se avisa al volver al editor, que también
   comprueba si el modelo del proyecto sigue en el equipo.
-- Si se pide una descarga que otra ventana ya terminó, el motivo del 409 se muestra como
-  información junto a «Descargado».
+- Una consulta sin respuesta se abandona a los 5 segundos y se puede repetir.
+- El motivo de una acción rechazada se muestra y se anuncia en cualquier estado, hasta la
+  siguiente acción, otro modelo o el cierre del selector.
 - Si el modelo del proyecto no está o está dañado, se muestra «No disponible» y Generar
   abre el selector, que ofrece Base o volver a descargarlo. La preferencia no cambia sola.
 - Con Parakeet se envía `auto` y se conserva el idioma elegido para Whisper.

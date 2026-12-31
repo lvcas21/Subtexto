@@ -53,32 +53,29 @@ const SLOW = 'Incluso un clip corto puede tardar varios minutos.';
 const HINT = 'Elegir el idioma del video acorta la espera.';
 
 // Title, texts, progress and actions of a model. `failed`: its state could not be read.
-export function modelDetail(id, view, {selected, freeBytes = null, outcome = null, failed = false}) {
+// `note`: why the last action was refused. It is shown in every state, once.
+export function modelDetail(id, view, {selected, freeBytes = null, outcome = null, note = '', failed = false}) {
   const {name} = MODELS[id];
-  const detail = (title, texts, actions = [], extra = {}) => ({kind:'', progress:null, ...extra, title, texts:texts.filter(Boolean), actions});
+  const detail = (title, texts, actions = [], extra = {}) => ({kind:'', progress:null, ...extra, title, texts:[...new Set([...texts, note])].filter(Boolean), actions});
   const use = id === selected ? [] : [['use', 'Usar en este proyecto']];
   if (id === 'base') return detail('Incluido con Subtexto', ['Disponible sin conexión.'], use);
   if (!view?.state) {
     return failed ? detail('No se pudo consultar ' + name, ['Whisper Base sigue disponible.'], [['refresh', 'Reintentar']], {kind:'error'})
       : detail('Consultando ' + name + '…', []);
   }
-  // Why a request was refused, when the state itself does not say it.
-  const note = outcome?.message ?? '';
   const remove = view.inUse ? [] : [['ask-remove', 'Retirar modelo']];
   switch (view.state) {
     case 'installed':
-    case 'verifying': {
-      const blocked = view.inUse ? 'Este modelo se está usando. Espera a que termine la transcripción.' : '';
+    case 'verifying':
       return detail('Descargado', [
         id === 'turbo' ? SLOW + ' ' + HINT + ' Disponible sin conexión.' : 'Disponible sin conexión. Detecta el idioma automáticamente.',
-        blocked, note === blocked ? '' : note,
+        view.inUse ? 'Este modelo se está usando. Espera a que termine la transcripción.' : '',
       ], [...use, ...remove], {kind:id === 'turbo' ? 'warning' : ''});
-    }
     case 'downloading':
-      return detail('Descargando ' + name + '…', [note], [['cancel', 'Cancelar']], {progress:progressOf(view.downloadedBytes, view.downloadBytes)});
+      return detail('Descargando ' + name + '…', [], [['cancel', 'Cancelar']], {progress:progressOf(view.downloadedBytes, view.downloadBytes)});
     case 'extracting':
-      return detail('Preparando la instalación…', [note], [['cancel', 'Cancelar']], {progress:progressOf(view.unpackedBytes, view.unpackBytes)});
-    case 'activating': return detail('Instalando el modelo…', [note], [], {progress:progressOf(0, 0)});
+      return detail('Preparando la instalación…', [], [['cancel', 'Cancelar']], {progress:progressOf(view.unpackedBytes, view.unpackBytes)});
+    case 'activating': return detail('Instalando el modelo…', [], [], {progress:progressOf(0, 0)});
     case 'cancelling': return detail('Cancelando…', []);
     case 'removing': return detail('Retirando el modelo…', []);
   }
@@ -87,6 +84,8 @@ export function modelDetail(id, view, {selected, freeBytes = null, outcome = nul
   const damaged = view.state === 'damaged';
   const actions = label => [['download', label], ...base, ...(damaged ? remove : [])];
   const error = failure(view, outcome);
+  // The failure shown below already explains it.
+  if (error?.message === note) note = '';
   if (error?.kind === 'cancelled') return detail('Descarga cancelada', ['Si reintentas, la descarga empieza desde el principio.'], actions('Reintentar'));
   if (error?.kind === 'space') {
     return detail('Espacio insuficiente', [[
@@ -96,15 +95,15 @@ export function modelDetail(id, view, {selected, freeBytes = null, outcome = nul
     ].filter(Boolean).join(' ')], actions('Reintentar'), {kind:'error'});
   }
   if (error?.kind === 'error') return detail('No se pudo descargar ' + name, [reason(error.message)], actions('Reintentar'), {kind:'error'});
-  if (damaged) return detail('Modelo dañado', ['Descárgalo de nuevo para poder usarlo.', note], actions('Volver a descargar'), {kind:'error'});
+  if (damaged) return detail('Modelo dañado', ['Descárgalo de nuevo para poder usarlo.'], actions('Volver a descargar'), {kind:'error'});
   const size = 'Descarga de ' + formatBytes(view.downloadBytes) + '. ';
   const facts = id === 'turbo' ? SLOW + ' ' + HINT + ' ' + size + 'Una vez instalado, funciona sin conexión.'
     : size + 'Ocupa unos ' + roughBytes(view.unpackBytes) + ' en disco y funciona sin conexión una vez instalado. Detecta el idioma automáticamente.';
   if (id === selected) {
-    return detail('No disponible', ['Este proyecto usa ' + name + ', que no está en este equipo.', facts, note], actions('Volver a descargar'), {kind:'warning'});
+    return detail('No disponible', ['Este proyecto usa ' + name + ', que no está en este equipo.', facts], actions('Volver a descargar'), {kind:'warning'});
   }
-  return id === 'turbo' ? detail('Muy lento en la mayoría de los equipos', [facts, note], actions('Descargar'), {kind:'warning'})
-    : detail('Disponible para descargar', [facts, note], actions('Descargar'));
+  return id === 'turbo' ? detail('Muy lento en la mayoría de los equipos', [facts], actions('Descargar'), {kind:'warning'})
+    : detail('Disponible para descargar', [facts], actions('Descargar'));
 }
 
 const STAGES = {
@@ -122,15 +121,10 @@ export function modelChange(id, before, after, outcome = null, freeBytes = null)
   if (after.state === 'downloading') return {outcome:null, message:'Descargando ' + name + '…'};
   if (STAGES[after.state]) return {outcome:null, message:STAGES[after.state]};
   if (before.state === 'removing') {
-    return outcome ? {outcome, message:outcome.message, final:true, error:true}
-      : {outcome, message:usable(after) ? '' : 'Modelo retirado', final:true};
+    return {outcome:null, message:after.state === 'available' ? 'Modelo retirado' : '', final:true};
   }
   if (!DOWNLOADING.includes(before.state)) return {outcome:null, message:''};
-  if (usable(after)) {
-    // Another window finished first: the refusal is information, not a failure.
-    return outcome?.status === 409 ? {outcome, message:outcome.message, final:true}
-      : {outcome:null, message:name + ' descargado', final:true};
-  }
+  if (usable(after)) return {outcome:null, message:name + ' descargado', final:true};
   // Without a reason, it was cancelled: here or in another window.
   outcome ??= after.error ? null : {kind:'cancelled'};
   if (outcome?.kind === 'cancelled') return {outcome, message:'Descarga cancelada', final:true};

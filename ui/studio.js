@@ -122,7 +122,7 @@ function snapshot() {
 function editorSnapshot() {
   return {
     id: state.project.id, name: state.name, captions: state.captions, style: state.style,
-    language: state.language, model: state.model, current: state.current, selected: state.selected,
+    language: state.language, model: state.model ?? null, current: state.current, selected: state.selected,
     mediaId: state.project.id, projectId: state.project.projectId,
     storageVersion: 2,
   };
@@ -146,7 +146,7 @@ function unconfirmedDraft(data) {
   return draft?.dirty && !confirmed && (data.dirty || !sameContent(draft, data)) ? draft : null;
 }
 function sameContent(draft, saved) {
-  return draft.mediaId === saved.mediaId && draft.name === saved.name && draft.language === saved.language && draft.model === saved.model
+  return draft.mediaId === saved.mediaId && draft.name === saved.name && draft.language === saved.language && (draft.model ?? null) === (saved.model ?? null)
     && sameCaptions(draft.captions ?? [], saved.captions ?? [])
     && JSON.stringify(normalizeStyle(draft.style)) === JSON.stringify(normalizeStyle(saved.style));
 }
@@ -276,13 +276,13 @@ function restoreHistory(from, to) {
   if (!from.length) return;
   const prior = from.pop();
   const {choice} = prior;
-  to.push(choice ? {...snapshot(), choice:{language:state.language, model:knownModel(state.model)}} : snapshot());
+  to.push(choice ? {...snapshot(), choice:{language:state.language, model:state.model ?? null}} : snapshot());
   state.captions = prior.captions;
   state.style = prior.style;
   if (choice) {
-    // A draft without a known model, like those of earlier versions, does not choose one.
+    // As it was: a model of a later version, or none (null). A draft that never chose one has undefined.
     state.language = $('language').value = choice.language ?? state.language;
-    state.model = choice.model ?? state.model;
+    if (choice.model !== undefined) state.model = choice.model;
     models.refresh();
   }
   if (!state.captions.some((item) => item.id === state.selected)) state.selected = null;
@@ -407,7 +407,7 @@ async function enterProject(id, options) {
   if (draft) {
     const undoable = draft.mediaId === document.mediaId;
     if (undoable) history.past.push({captions:structuredClone(draft.captions ?? []).map(caption => ({...caption, id:caption.id || newId()})), style:normalizeStyle(draft.style),
-      choice:{language:draft.language, model:knownModel(draft.model) === draft.model ? draft.model : undefined}});
+      choice:{language:draft.language, model:draft.model ?? undefined}});
     renderButtons();
     notify(message + (!copied ? ' Con Deshacer recuperas tu borrador. No hay espacio para copiarlo aparte: se conserva el original y se ofrecerá de nuevo al abrir.' : undoable ? ' Con Deshacer recuperas tu borrador.' : ' Se conserva una copia de tu borrador en este equipo.'), true);
   }
@@ -470,7 +470,7 @@ async function loadProject(project, {document = null, changes = null, ready = ()
   state.style = normalizeStyle(stored?.style);
   state.language = stored?.language || 'es';
   // As it was saved: a model of a later version is not replaced by Base just by editing here.
-  state.model = stored?.model;
+  state.model = (stored ?? document).model;
   state.current = clamp(stored?.current ?? project.initialTime ?? 0, 0, duration());
   state.selected = stored?.selected ?? activeCaption(state.current)?.id ?? state.captions[0]?.id ?? null;
   state.zoom = 1;
