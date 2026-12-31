@@ -21,6 +21,12 @@
       "icons/icon.ico",
       "../ui/assets/icon.png"
     ],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
+    },
     "resources": {
       "../resources/runtime/": "runtime/",
       "../TERCEROS.txt": "TERCEROS.txt",
