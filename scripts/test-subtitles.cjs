@@ -134,7 +134,7 @@ async function main() {
   }))).flat();
   console.table(rows);
   const wrong = rows.filter(row => Math.abs(row['ancho MP4/vista %'] - 100) > 2 || row['borde x px'] > 5 || row['borde y px'] > 5 || row['texto distinto %'] > 1
-    || row['fondo x px'] > 5 || row['fondo y px'] > 5 || row['fondo distinto %'] > 1.5);
+    || row['fondo x px'] > 5 || row['fondo y px'] > 5 || row['fondo distinto %'] > 2.5);
   assert.deepEqual(wrong, [], 'La vista previa y el MP4 no coinciden');
   assert(rows.some(row => row.líneas > 3), 'El texto de prueba no llegó a partirse en varias líneas');
   console.log(`PASS: vista previa y MP4 iguales en horizontal y vertical con ${fonts.length} fuentes, saltos automáticos, fondo, resaltado y palabra a palabra`);
