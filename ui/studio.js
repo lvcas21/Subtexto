@@ -176,10 +176,8 @@ const saver = new ProjectSaver({
   }),
   cache: cacheDraft,
   status: (id, status, error) => {
-    if (status === 'saved' && appliedResults.has(id)) {
-      forgetTranscription(id, appliedResults.get(id));
-      appliedResults.delete(id);
-    }
+    const applied = appliedResults.get(id);
+    if (status === 'saved' && appliedResults.delete(id)) forgetTranscription(id, applied);
     if (state.project?.projectId !== id) return;
     renderSaveStatus(error?.status === 409 ? 'conflict' : status);
     if (error) notify(error.message, true);
@@ -502,28 +500,32 @@ const unsavedResults = new Map(); // By project, when the browser cannot store t
 const resultKey = projectId => 'subtexto-transcription-result:' + projectId;
 function keepTranscription(logicalId, result) {
   appliedResults.delete(logicalId);
-  if (store(resultKey(logicalId), result)) unsavedResults.delete(logicalId);
-  else unsavedResults.set(logicalId, result);
+  if (store(resultKey(logicalId), result)) {
+    unsavedResults.delete(logicalId);
+    knownResults.set(result.projectId, JSON.stringify(result));
+  } else unsavedResults.set(logicalId, result);
 }
-const storedResult = logicalId => localStorage.getItem(resultKey(logicalId));
-// Another window may have left a newer result since the expected one was read.
-function forgetTranscription(logicalId, expected = storedResult(logicalId)) {
-  unsavedResults.delete(logicalId);
-  if (storedResult(logicalId) === expected) localStorage.removeItem(resultKey(logicalId));
+// By video, the last stored result that this window wrote or offered. Any other one belongs to another window.
+const knownResults = new Map();
+const knownResult = projectId => ({projectId, stored:knownResults.get(projectId)});
+function forgetTranscription(logicalId, {projectId, stored}) {
+  if (unsavedResults.get(logicalId)?.projectId === projectId) unsavedResults.delete(logicalId);
+  if (stored && JSON.stringify(readStored(resultKey(logicalId))) === stored) localStorage.removeItem(resultKey(logicalId));
 }
-// Applied results stay stored until the disk confirms them. By project, what was stored when applying.
+// Applied results stay stored until the disk confirms them. By project, what was known when applying.
 const appliedResults = new Map();
 function offerTranscription() {
   const id = state.project.projectId;
   try {
-    const stored = storedResult(id);
-    const pending = unsavedResults.get(id) ?? readStored(resultKey(id));
+    const unsaved = unsavedResults.get(id);
+    const pending = unsaved ?? readStored(resultKey(id));
     if (pending?.projectId !== state.project.id) return;
+    if (!unsaved) knownResults.set(pending.projectId, JSON.stringify(pending));
     // Already there, but the confirmation of the disk was missed.
-    if (sameCaptions(pending.captions, state.captions)) { forgetTranscription(id); return; }
+    if (sameCaptions(pending.captions, state.captions)) { forgetTranscription(id, knownResult(pending.projectId)); return; }
     if (window.confirm('Hay una transcripción terminada de este proyecto. ¿Reemplazar los subtítulos actuales? Podrás recuperarlos con Deshacer.')) {
       record(); state.captions = pending.captions; state.selected = state.captions[0]?.id ?? null;
-      renderEditor(); appliedResults.set(id, stored); save();
+      renderEditor(); appliedResults.set(id, knownResult(pending.projectId)); save();
     }
   } catch (error) { notify('No se pudo recuperar la transcripción pendiente. ' + error.message,true); }
 }
@@ -1387,7 +1389,7 @@ async function deliverTranscription({projectId, logicalId, captions, originalCap
     state.selected = captions[0].id;
     renderEditor();
     selectCaption(state.selected, true, true);
-    appliedResults.set(logicalId, storedResult(logicalId));
+    appliedResults.set(logicalId, knownResult(projectId));
     save();
     notify('Subtítulos generados. Puedes corregir el texto y los tiempos.');
     return;
@@ -1397,13 +1399,10 @@ async function deliverTranscription({projectId, logicalId, captions, originalCap
     const {document, pending} = await recoverDocument(projectId);
     if (pending || document.mediaId !== projectId || document.deleted || document.archived
         || (document.generation ?? 0) !== originalGeneration || !sameCaptions(document.captions, originalCaptions)) throw new Error('El proyecto cambió.');
-    // Only the result that was already waiting is superseded, not one left by another window meanwhile.
-    const waiting = () => unsavedResults.get(logicalId) ?? storedResult(logicalId);
-    const earlier = waiting();
     const saved = await json(editorUrl(projectId), {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...document, captions, selected:captions[0].id})});
     cacheSaved(saved);
     // An earlier result of this video must not be offered over the one just saved.
-    if (earlier && waiting() === earlier && (unsavedResults.get(logicalId) ?? readStored(resultKey(logicalId)))?.projectId === projectId) forgetTranscription(logicalId);
+    forgetTranscription(logicalId, knownResult(projectId));
     if (state.project?.projectId === logicalId && !holds(document)) closeProject();
     else if (state.project?.projectId === logicalId) {
       saver.register(saved);

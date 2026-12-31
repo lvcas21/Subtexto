@@ -127,7 +127,7 @@ su proyecto de origen si sus subtítulos y video siguen siendo los mismos. Ante 
 cambio o un guardado fallido, se conserva un resultado pendiente en el navegador y se ofrece aplicarlo
 al reabrir. Con el proyecto en pantalla, las correcciones hechas mientras tanto también
 se conservan y se pregunta antes de reemplazarlas. El resultado se olvida solo cuando
-el disco confirma su guardado, y nunca uno más reciente que haya dejado otra ventana. Los cortes y exportaciones mantienen sus diálogos de progreso hasta
+el disco confirma su guardado, y nunca el que haya dejado otra ventana sin que esta lo haya ofrecido. Los cortes y exportaciones mantienen sus diálogos de progreso hasta
 terminar; sus operaciones incompatibles se bloquean sobre el mismo proyecto.
 
 ## Ventana de subtítulos (T1)

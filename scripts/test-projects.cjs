@@ -403,10 +403,49 @@ async function dataSafety(file){
   // Without another window, what was saved is forgotten and not offered again after reloading.
   await enterProjects(page);page.once('dialog',dialog=>dialog.accept());await openCard(page,f);await clean(f);
   assert.equal((await editor(f)).captions[0].text,'El último');assert.equal(await left(),undefined);
-  let offers=0;page.on('dialog',dialog=>{offers++;return dialog.dismiss();});
-  await page.reload();await openCard(page,f);await ready(page,f);assert.equal(await text().inputValue(),'El último');assert.equal(offers,0);
+  let offers=0;const refuse=dialog=>{offers++;return dialog.dismiss();};page.on('dialog',refuse);
+  await page.reload();await openCard(page,f);await ready(page,f);assert.equal(await text().inputValue(),'El último');assert.equal(offers,0);page.off('dialog',refuse);
   assert.deepEqual(errors,[]);
   console.log('PASS: confirmar un guardado no retira el resultado más reciente de otra ventana');
+
+  // What is only in memory, or cannot be read, never retires what another window stored.
+  const g=await upload('Memoria.mp4'),key='subtexto-transcription-result:'+g,second=await context.newPage();await second.goto(origin);
+  const waitingText=()=>second.evaluate(key=>JSON.parse(localStorage.getItem(key))?.captions[0].text,key);
+  const leaveOther=text=>second.evaluate(([key,id,captions])=>localStorage.setItem(key,JSON.stringify({projectId:id,captions})),[key,g,cue(text)]);
+  const breakStorage=method=>page.evaluate(([method,key])=>{const native=Storage.prototype[method];Storage.prototype[method]=function(name,...rest){if(name===key)throw new DOMException('Bloqueado','SecurityError');return native.call(this,name,...rest);};},[method,key]);
+  const delivered=()=>page.waitForFunction(()=>{const task=document.getElementById('task-progress');return task.hidden||task.classList.contains('error');});
+  const fresh=async()=>{if(await $('workspace').isVisible())await enterProjects(page);await second.evaluate(key=>localStorage.removeItem(key),key);await put(g,{captions:cue('Disco G')});await page.reload();await openCard(page,g);};
+  const answerOffer=accept=>page.once('dialog',dialog=>accept?dialog.accept():dialog.dismiss());
+  await put(g,{captions:cue('Disco G')});await page.reload();await openCard(page,g);
+  for(const accepted of [false,true]){
+    await transcribe();if(accepted){await text().fill('Corrección');await clean(g);answerOffer(true);}
+    await breakStorage('setItem');await leaveOther('De la segunda');
+    done=true;await delivered();await clean(g);
+    assert.equal((await editor(g)).captions[0].text,'Voz');assert.equal(await waitingText(),'De la segunda','sin espacio, '+(accepted?'aceptado':'automático'));
+    await fresh();
+  }
+  // Without another window, the older result that was already offered does not come back.
+  await enterProjects(page);await leaveOther('Rechazado');answerOffer(false);await openCard(page,g);
+  await transcribe();await breakStorage('setItem');done=true;await delivered();await clean(g);
+  assert.equal((await editor(g)).captions[0].text,'Voz');assert.equal(await waitingText(),undefined,'resultado huérfano');
+  // Not being able to read the storage does not prevent saving.
+  await fresh();await transcribe();await breakStorage('getItem');done=true;await delivered();await clean(g);
+  assert.equal(await text().inputValue(),'Voz');assert.equal((await editor(g)).captions[0].text,'Voz','lectura bloqueada');
+  // Saved from Proyectos while an earlier result is only in memory.
+  await fresh();await breakStorage('setItem');await transcribe();await text().fill('Corrección');await clean(g);answerOffer(false);done=true;await delivered();
+  await transcribe();await enterProjects(page);
+  let respond,onDiskNow;const paused=new Promise(resolve=>{respond=resolve;}),arrivedDisk=new Promise(resolve=>{onDiskNow=resolve;});
+  await page.route('**/api/projects/*/editor',async route=>{if(route.request().method()!=='PUT')return route.continue();const response=await route.fetch();onDiskNow();await paused;await route.fulfill({response});});
+  done=true;await arrivedDisk;await leaveOther('Durante el guardado');await page.evaluate(()=>{document.getElementById('toast').textContent='';});respond();await toast('Subtítulos guardados en');await allowPut();
+  assert.equal((await editor(g)).captions[0].text,'Voz');assert.equal(await waitingText(),'Durante el guardado','entrega fuera del editor');
+  // Rejected by the disk, the applied result waits and is offered over the version loaded.
+  await fresh();await transcribe();await put(g,{captions:cue('De otro cliente')});done=true;
+  const load=$('save-status').getByRole('button',{name:'Cargar la versión del disco'});await load.waitFor();
+  assert.equal(await waitingText(),'Voz');assert.equal((await editor(g)).captions[0].text,'De otro cliente');
+  answerOffer(true);await load.click();await page.waitForFunction(()=>document.getElementById('save-status').textContent.includes('Cambios guardados'));await clean(g);
+  assert.equal((await editor(g)).captions[0].text,'Voz');assert.equal(await waitingText(),undefined,'aceptado tras el conflicto');
+  await second.close();assert.deepEqual(errors,[]);
+  console.log('PASS: memoria y almacenamiento por separado, lectura bloqueada y conflicto al guardar una transcripción');
 }
 
 async function main(){
