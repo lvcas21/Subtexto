@@ -46,24 +46,6 @@ function frame(file,time,width=640,height=360) {
   }
   return { count,yellow,left,right,top,bottom,centerX:(left+right)/2,centerY:(top+bottom)/2,highlightX:yellow?highlightX/yellow:0 };
 }
-// The exported text must have the size, position and line spacing of the preview.
-async function matchesPreview(page,font,project,style,width,height) {
-  const size=height*style.size/100,name=font.family+' '+width+'x'+height+' ';
-  const expected=await page.evaluate(async({font,size})=>{
-    const context=document.createElement('canvas').getContext('2d');context.font=font.weight+' '+size+'px "'+font.family+'"';
-    await document.fonts.load(context.font);
-    const box=context.measureText('Hola mundo');
-    return {width:box.actualBoundingBoxLeft+box.actualBoundingBoxRight,height:box.actualBoundingBoxAscent+box.actualBoundingBoxDescent,offset:(box.fontBoundingBoxAscent-box.fontBoundingBoxDescent-box.actualBoundingBoxAscent+box.actualBoundingBoxDescent)/2};
-  },{font,size});
-  for(const lines of [1,3]){
-    const text=Array(lines).fill('Hola mundo').join('\n');
-    const actual=frame(await exportVideo(project,'phrase',[{id:'lines',start:0,end:3,text}],font.id,style),0.4,width,height);
-    const detail=lines+' '+JSON.stringify({actual,expected});
-    assert(Math.abs(actual.right-actual.left-expected.width)<4+expected.width*.03,name+'width '+detail);
-    assert(Math.abs(actual.bottom-actual.top-expected.height-(lines-1)*size*1.1)<4,name+'line spacing '+detail);
-    assert(Math.abs(actual.centerY-height*style.y/100-expected.offset)<3,name+'position '+detail);
-  }
-}
 async function main(){
   await ready;
   browser=await chromium.launch(browserOptions);
@@ -182,17 +164,14 @@ async function main(){
     assert(loaded,'Web font did not load: '+font.family);
     const rendered=await exportVideo(project,'phrase',sample,font.id);
     assert(frame(rendered,0.4).count>100,font.family);
-    if(font.matchPreview)await matchesPreview(page,font,project,{size:9,x:50,y:35},640,360);
     const pixels=execFileSync(ffmpeg,['-v','error','-ss','0.4','-i',rendered,'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','pipe:1'],{windowsHide:true,maxBuffer:1024*1024});
     shapes.add(createHash('sha256').update(pixels).digest('hex'));
     const folder=fs.readdirSync(path.join(output,'jobs')).map(id=>path.join(output,'jobs',id)).find(dir=>fs.existsSync(path.join(dir,'fonts',font.file)));
     assert(folder,'Export did not receive its font: '+font.family);
     const received=fs.readFileSync(path.join(folder,'fonts',font.file)),source=fs.readFileSync(path.join(root,'ui/assets/fonts',font.file));
-    if(font.matchPreview){
-      // Only the Windows ascent and descent may differ from the bundled file.
-      const entry=Array.from({length:source.readUInt16BE(4)},(_,i)=>12+i*16).find(at=>source.toString('latin1',at,at+4)==='OS/2');
-      source.copy(received,source.readUInt32BE(entry+8)+74,source.readUInt32BE(entry+8)+74,source.readUInt32BE(entry+8)+78);
-    }
+    // Only the Windows ascent and descent, and their checksums, may differ from the bundled file.
+    const entry=tag=>Array.from({length:source.readUInt16BE(4)},(_,i)=>12+i*16).find(at=>source.toString('latin1',at,at+4)===tag);
+    for(const at of [source.readUInt32BE(entry('OS/2')+8)+74,entry('OS/2')+4,source.readUInt32BE(entry('head')+8)+8])source.copy(received,at,at,at+4);
     assert.equal(createHash('sha256').update(received).digest('hex'),font.sha256);
   }
   assert.equal(shapes.size,fontCatalog.length,'Font exports fell back to the same face');
@@ -235,7 +214,6 @@ async function main(){
   const verticalOutput=await exportVideo({id:verticalStyled.id},'phrase',verticalStyled.captions,verticalStyled.style.font,verticalStyled.style);
   const verticalPixels=execFileSync(ffmpeg,['-v','error','-ss','0.5','-i',verticalOutput,'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','pipe:1'],{windowsHide:true,maxBuffer:1024*1024});
   assert.equal(verticalPixels.length,360*640*3);assert(verticalPixels.filter(channel=>channel>180).length>300);
-  for(const font of fontCatalog.filter(font=>font.matchPreview))await matchesPreview(page,font,{id:verticalStyled.id},{size:5,x:50,y:88},360,640);
   // Each line keeps its text visible over the background of the next one.
   await page.locator('#transcript-tab').click();await page.getByLabel('Texto del subtítulo 1',{exact:true}).fill('Hola mundo\nHola mundo\nHola mundo');
   await page.locator('#style-tab').click();await page.mouse.move(5,5);
@@ -252,7 +230,7 @@ async function main(){
       assert(text[2]>50&&text[1]>text[2]*.9,font.family+' '+mode+' hides its own lines: '+text);
     }
   }
-  assert.deepEqual(errors,[]);console.log('PASS: arrastre dentro de un video vertical 9:16 y fuentes nuevas iguales en vista previa y MP4');
+  assert.deepEqual(errors,[]);console.log('PASS: arrastre dentro de un video vertical 9:16 y texto visible sobre el fondo de cada línea');
   console.log('Resultados: '+output);
 }
 main().catch(async error=>{await captureFailure(browser,output,error);console.error(error.stack);process.exitCode=1;}).finally(async()=>{

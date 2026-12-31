@@ -2,6 +2,7 @@ import { DEFAULT_STYLE, FONTS, normalizeStyle, captionWords, hasWordTimings, ret
 import { nextKeptTime } from './silence-model.js';
 import { ProjectSaver, sameCaptions } from './project-save.js';
 import { setupLibrary } from './project-library.js';
+import { fillCaption, applyCaptionStyle, withPreviewLines } from './caption-lines.js';
 import { setupFontPicker, DESIGNS } from './font-picker.js';
 import { setupUpdates } from './updates.js';
 import { setupActivity } from './activity.js';
@@ -541,21 +542,7 @@ function renderOverlay(caption = activeCaption(state.current)) {
     overlayKey = key;
     overlayWordNodes = [];
     overlayActiveWord = -1;
-    if (state.style.mode === 'karaoke') {
-      const fragment = document.createDocumentFragment();
-      for (const part of text.split(/(\s+)/u)) {
-        if (!part) continue;
-        if (/^\s+$/u.test(part)) fragment.append(document.createTextNode(part));
-        else {
-          const word = document.createElement('span');
-          word.className = 'caption-word';
-          word.textContent = part;
-          overlayWordNodes.push(word);
-          fragment.append(word);
-        }
-      }
-      overlayText.replaceChildren(fragment);
-    } else overlayText.textContent = text;
+    overlayWordNodes = fillCaption(overlayText, text, state.style.mode);
   }
   if (state.style.mode === 'karaoke' && overlayActiveWord !== activeWord) {
     overlayWordNodes[overlayActiveWord]?.classList.remove('active');
@@ -734,13 +721,7 @@ function resizeText(input) {
 
 function renderStyle() {
   const style = state.style;
-  overlay.dataset.preset = style.preset;
-  overlay.style.setProperty('--caption-size', style.size);
-  overlay.style.setProperty('--caption-x', style.x + '%');
-  overlay.style.setProperty('--caption-y', style.y + '%');
-  overlay.style.setProperty('--caption-font', '"' + FONTS[style.font].family + '"');
-  overlay.style.setProperty('--caption-weight', FONTS[style.font].weight);
-  overlay.style.setProperty('--caption-highlight', style.highlight);
+  applyCaptionStyle(overlay, style);
   $('presets').querySelectorAll('[data-preset]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.preset === style.preset)));
   $('presets').querySelectorAll('[data-design]').forEach(button => {
     const design=DESIGNS.find(item=>item.id===button.dataset.design);
@@ -1723,7 +1704,10 @@ async function startExport() {
   $('export-status').textContent = 'Preparando exportación…';
   updateProgress($('export-bar'), null);
   try {
-    const { id } = await post(apiProject('export'), { captions: state.captions, style: state.style, name: state.name });
+    // Everything sent belongs to this project, even if another one opens meanwhile.
+    const target = apiProject('export'), { captions, style } = snapshot();
+    const lined = await withPreviewLines(captions, style, $('screen').getBoundingClientRect());
+    const { id } = await post(target, { captions: lined, style, name: exportName });
     state.exporting = id;
     $('export-cancel').disabled = false;
     const job = await waitForJob(id, (update) => {

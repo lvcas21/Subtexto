@@ -13,7 +13,7 @@
     "desktop": "node scripts/cargo.cjs run -p subtexto-desktop",
     "test": "node scripts/cargo.cjs test -p subtexto-core && node --test tests/*.test.mjs",
     "test:silence": "node scripts/cargo.cjs build -p subtexto-core && node scripts/test-silence.cjs",
-    "test:ui": "node scripts/cargo.cjs build -p subtexto-core && node scripts/test-editor.cjs",
+    "test:ui": "node scripts/cargo.cjs build -p subtexto-core && node scripts/test-editor.cjs && node scripts/test-subtitles.cjs",
     "test:media": "node scripts/cargo.cjs build -p subtexto-core && node scripts/smoke.cjs",
     "check": "node scripts/cargo.cjs check --workspace",
     "build": "node scripts/cargo.cjs build --release -p subtexto-desktop",

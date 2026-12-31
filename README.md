@@ -59,7 +59,7 @@ npm start       # servidor Rust en http://127.0.0.1:3000
 npm run desktop # ventana Tauri con el servidor Rust integrado
 npm test        # pruebas del núcleo
 npm run test:media # prueba real con FFmpeg, Whisper y el video incluido
-npm run test:ui  # Chrome: arrastre, guardado, modos y exportación real
+npm run test:ui  # Chrome: arrastre, guardado, modos y MP4 igual a la vista previa
 npm run test:silence # cortes reales, sincronización, cancelación y restauración
 npm run test:projects # guardado, migración, reinicio y recuperación de proyectos
 npm run check   # comprobar núcleo y escritorio
