@@ -149,6 +149,39 @@ async function views(file){
   await enterProjects(page);assert.equal((await editor(c)).captions[0].text,'Mi borrador');
   console.log('PASS: un guardado fallido o en conflicto mantiene el editor y conserva el borrador');
 
+  // Leaving the text saves again: the notice must keep its button under a press that has already begun.
+  await openCard(page,c);
+  const noticed=()=>page.waitForFunction(()=>document.getElementById('toast').textContent),unnoticed=()=>page.evaluate(()=>{document.getElementById('toast').textContent='';});
+  const lost=[];
+  const applied=async(way,done)=>{try{await page.waitForFunction(done,null,{timeout:5000});return true;}catch{lost.push(way);return false;}};
+  for(const way of ['clic','clic mantenido','teclado']){
+    await put(await editor(c),{captions:cue('Disco: '+way)});
+    await text().fill('Borrador');await loadDisk.waitFor();await loadDisk.hover();
+    await text().press('End');await text().pressSequentially(' hasta el '+way);assert.equal(await page.evaluate(()=>document.activeElement.tagName),'TEXTAREA');
+    if(way==='clic'){await page.mouse.down();await page.mouse.up();}
+    else{
+      // The automatic save is rejected again before the button is released, or pressed with the keyboard.
+      await noticed();await unnoticed();
+      if(way==='teclado'){await loadDisk.focus();await noticed();await page.keyboard.press('Enter');}
+      else{await page.mouse.down();await noticed();await page.mouse.up();}
+    }
+    if(!await applied(way,()=>document.querySelector('#caption-list textarea').value.startsWith('Disco: ')))await loadDisk.click();
+    await page.waitForFunction(way=>document.querySelector('#caption-list textarea').value==='Disco: '+way,way);
+    await page.waitForFunction(()=>document.getElementById('save-status').textContent.includes('Cambios guardados'));
+    assert.equal((await editor(c)).captions[0].text,'Disco: '+way);
+    await $('undo').click();assert.equal(await text().inputValue(),'Borrador hasta el '+way);await saved(page);
+    assert.equal((await editor(c)).captions[0].text,'Borrador hasta el '+way);
+  }
+  await failPut();await text().fill('Reintento');
+  const again=$('save-status').getByRole('button',{name:'Reintentar'});await again.waitFor();await again.hover();
+  await unnoticed();await text().press('End');await text().pressSequentially(' con un clic');await noticed();await unnoticed();
+  await page.mouse.down();await noticed();await allowPut();await page.mouse.up();
+  if(!await applied('reintentar',()=>document.getElementById('save-status').textContent.includes('Cambios guardados')))await again.click();
+  await saved(page);assert.equal((await editor(c)).captions[0].text,'Reintento con un clic');
+  assert.deepEqual(lost,[],'primer clic perdido');
+  await enterProjects(page);
+  console.log('PASS: el primer clic en las acciones del aviso se aplica con el cursor en un subtítulo');
+
   // Interrupted drafts of any project, not only the last one.
   const keep=(document,change)=>page.evaluate(([document,change])=>localStorage.setItem('subtexto-draft-v2:'+document.projectId,JSON.stringify({...document,id:document.mediaId,storageVersion:2,writerId:'interrumpido',sequence:5,dirty:true,...change})),[document,change]);
   await keep(await editor(d),{captions:cue('Recuperado D')});

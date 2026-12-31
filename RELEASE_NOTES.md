@@ -10,6 +10,10 @@
 - **Proyectos existentes:** al volver a exportarlos, el texto saldrá con el tamaño que
   muestra la vista previa, normalmente mayor que en los MP4 anteriores. El texto, los
   tiempos y el estilo guardados no cambian. Los videos ya exportados tampoco.
+- La transcripción ya no falla cuando Subtexto o sus modelos están en una carpeta con acentos.
+- Una frase que mezcla acotaciones y habla, como «[Música] cantó [Aplausos]», ya no se descarta.
+- Con el mismo proyecto abierto en dos ventanas, una ya no borra la transcripción pendiente
+  que dejó la otra.
 
 # Subtexto 1.5.0
 

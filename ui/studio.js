@@ -181,6 +181,8 @@ const saver = new ProjectSaver({
     const applied = appliedResults.get(id);
     if (status === 'saved' && appliedResults.delete(id)) forgetTranscription(id, applied);
     if (state.project?.projectId !== id) return;
+    // Pressing the button of a notice leaves the field, which saves: until the result, the button stays.
+    if (status === 'saving' && ['error', 'conflict'].includes($('save-status').dataset.status)) return;
     renderSaveStatus(error?.status === 409 ? 'conflict' : status);
     if (error) notify(error.message, true);
   },
@@ -188,6 +190,9 @@ const saver = new ProjectSaver({
 
 function renderSaveStatus(status) {
   const node = $('save-status');
+  // The same notice keeps its button, with its focus and any press already begun.
+  if (node.dataset.status === status) return;
+  node.dataset.status = status;
   node.classList.toggle('busy', status === 'saving');
   node.classList.toggle('error', status === 'error' || status === 'conflict');
   node.innerHTML = '<span></span> ' + ({saving:'Guardando en disco…',saved:'Cambios guardados',error:'No se pudo guardar. Cambios pendientes',conflict:'El proyecto cambió en el disco. Tu borrador sigue aquí'}[status]);
@@ -426,6 +431,7 @@ async function loadDiskVersion() {
     const id = state.project?.projectId;
     if (!id || leaveBlocked()) return;
     save();
+    if (saver.pending.has(id)) renderSaveStatus('saving');
     // A write on its way would return to the queue after discarding the draft.
     await saver.flush().catch(() => {});
     const draft = saver.discard(id);
