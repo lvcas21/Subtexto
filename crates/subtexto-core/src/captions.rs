@@ -405,6 +405,30 @@ fn whisper_words(tokens: &[Spoken], start: f64, end: f64) -> Vec<Word> {
     words
 }
 
+/// Whether any letter or number is outside brackets like those of «[Música]». One that
+/// is never closed does not hide what follows.
+fn speaks(text: &str) -> bool {
+    // The mark that closes each open bracket and whether it holds letters.
+    let mut open: Vec<(char, bool)> = Vec::new();
+    for letter in text.chars() {
+        match letter {
+            '[' => open.push((']', false)),
+            '(' => open.push((')', false)),
+            ']' | ')' => {
+                if let Some(at) = open.iter().rposition(|(close, _)| *close == letter) {
+                    open.truncate(at);
+                }
+            }
+            _ if letter.is_alphanumeric() => match open.last_mut() {
+                Some((_, letters)) => *letters = true,
+                None => return true,
+            },
+            _ => {}
+        }
+    }
+    open.iter().any(|(_, letters)| *letters)
+}
+
 /// Reads the JSON file of Whisper.
 pub fn read_whisper(json: &[u8], duration: f64) -> Result<Vec<Caption>> {
     let mut entries = Vec::new();
@@ -412,7 +436,8 @@ pub fn read_whisper(json: &[u8], duration: f64) -> Result<Vec<Caption>> {
         let text = phrase.text.trim();
         if text.is_empty()
             || ((text.starts_with('[') || text.starts_with('('))
-                && (text.ends_with(']') || text.ends_with(')')))
+                && (text.ends_with(']') || text.ends_with(')'))
+                && !speaks(text))
         {
             continue;
         }
@@ -806,6 +831,48 @@ mod tests {
     }
 
     #[test]
+    fn only_phrases_without_speech_outside_brackets_are_discarded() {
+        let read = |text: &str| {
+            let json = transcript(&[phrase(0, text.as_bytes(), &[])]);
+            let captions = read_whisper(&json, 1.).unwrap();
+            captions.into_iter().next().map(|caption| caption.text)
+        };
+        for text in [
+            "[Música]",
+            "(risas)",
+            "[Música] [Aplausos]",
+            "[Música] (risas)",
+            "[Música (suave)]",
+            "[Música] ♪ ... [Aplausos]",
+            "[]",
+        ] {
+            assert_eq!(read(text), None, "{text}");
+        }
+        for text in [
+            "[Música] cantó [Aplausos]",
+            "(ayer) vino (hoy)",
+            "[Música] 3 (risas)",
+            "[Música cantó (risas)",
+            "[Música] (cantó [Aplausos]",
+            "(uno [dos) tres]",
+            "[Música] cantó",
+        ] {
+            assert_eq!(read(text).as_deref(), Some(text));
+        }
+        let json = transcript(&[
+            phrase(
+                0,
+                b"[M\xc3\xbasica] cant\xc3",
+                &[b"[M\xc3\xbasica]", b" cant\xc3"],
+            ),
+            phrase(1000, b"\xb3 [Aplausos]", &[b"\xb3", b" [Aplausos]"]),
+        ]);
+        let captions = read_whisper(&json, 2.).unwrap();
+        assert_eq!(captions[0].text, "[Música] cantó [Aplausos]");
+        assert_eq!(captions[0].words[1].text, "cantó");
+    }
+
+    #[test]
     fn a_text_divided_at_any_byte_is_read_whole() {
         let text = " ñu 漢字 ópera 😀 fin";
         let bytes = text.as_bytes();
@@ -816,6 +883,7 @@ mod tests {
                 (5, 1000),
                 (1000, 0),
                 (1000, 5),
+                (5, 0),
                 (5, 5),
                 (0, 5),
                 (0, 0),
