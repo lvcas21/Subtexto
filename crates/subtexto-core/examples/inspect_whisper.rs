@@ -13,8 +13,7 @@ fn main() -> Result<()> {
         .parse()
         .context("Duración inválida")?;
     ensure!(duration.is_finite() && duration > 0., "Duración inválida");
-    let transcript = serde_json::from_slice(&fs::read(&args[0])?)?;
-    let captions = read_whisper(&transcript, duration)?;
+    let captions = read_whisper(&fs::read(&args[0])?, duration)?;
     serde_json::to_writer_pretty(io::stdout().lock(), &captions)?;
     Ok(())
 }

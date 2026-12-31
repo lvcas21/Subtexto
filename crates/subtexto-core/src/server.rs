@@ -1,7 +1,7 @@
 use crate::{
     captions::{normalize_captions, normalize_style},
     media::{Control, JobView, Media, Runtime},
-    models::{ModelError, ModelId, Models, ModelsView, Refusal},
+    models::{self, ModelError, ModelId, Models, ModelsView, Refusal},
     silence::{self, Plan, Settings},
 };
 use anyhow::{Context, Result};
@@ -35,6 +35,8 @@ use uuid::Uuid;
 /// Present in a project folder until its import has been saved.
 const IMPORT_MARK: &str = "import.partial";
 static PUBLIC: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../ui");
+/// Simultaneous imports.
+const IMPORTS: u32 = 2;
 const BYTE_LIMIT: u64 = 2_000_000_000;
 const JSON_LIMIT: usize = 6_000_000;
 // Exports add the lines of the preview, at most seven bytes for each character
@@ -104,6 +106,8 @@ pub struct Studio {
     imports: Arc<Semaphore>,
     active_imports: RwLock<HashMap<String, Control>>,
     processing: Arc<Semaphore>,
+    /// Large models need most of the processor and the memory: one at a time.
+    heavy: Arc<Semaphore>,
     pub models: Arc<Models>,
     pub shutdown: CancellationToken,
     host: String,
@@ -154,8 +158,22 @@ fn missing() -> ApiError {
 
 impl Studio {
     pub async fn new(config: Config, host: String) -> Result<Arc<Self>> {
-        let storage = absolute(&config.storage)?;
         let shutdown = CancellationToken::new();
+        let models = Models::open(
+            absolute(&config.storage)?.join("models"),
+            &absolute(&config.runtime)?,
+            shutdown.clone(),
+        )?;
+        Self::with_models(config, host, models, shutdown).await
+    }
+
+    async fn with_models(
+        config: Config,
+        host: String,
+        models: Arc<Models>,
+        shutdown: CancellationToken,
+    ) -> Result<Arc<Self>> {
+        let storage = absolute(&config.storage)?;
         let runtime = Runtime {
             root: absolute(&config.runtime)?,
             shutdown: shutdown.clone(),
@@ -169,16 +187,16 @@ impl Studio {
                 .context("Falta el ejemplo integrado.")?;
             fs::write(storage.join("demo").join(name), file.contents()).await?;
         }
-        let models = Models::open(storage.join("models"), &runtime.root, shutdown.clone())?;
         let studio = Arc::new(Self {
             documents: crate::projects::Store::new(storage.clone()),
             mutations: Arc::new(Mutex::new(())),
             storage,
             runtime,
             jobs: RwLock::new(HashMap::new()),
-            imports: Arc::new(Semaphore::new(2)),
+            imports: Arc::new(Semaphore::new(IMPORTS as usize)),
             active_imports: RwLock::new(HashMap::new()),
             processing: Arc::new(Semaphore::new(2)),
+            heavy: Arc::new(Semaphore::new(1)),
             models,
             shutdown,
             host,
@@ -249,6 +267,22 @@ impl Studio {
             _models: self.models.pause().await?,
             _mutations: mutations,
         })
+    }
+
+    /// Cancels everything and waits for jobs and imports to end their processes, which
+    /// could otherwise keep working for a long time after the application closes.
+    pub async fn stop(&self) {
+        self.shutdown.cancel();
+        let ended = async {
+            for job in self.jobs.read().await.values() {
+                while job.control.view.read().await.state == "running" {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+            // Every import holds one until it has cleaned up.
+            let _ = self.imports.acquire_many(IMPORTS).await;
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(5), ended).await;
     }
 
     async fn get_project(&self, id: &str) -> ApiResult<(Value, PathBuf)> {
@@ -614,6 +648,7 @@ async fn import_project(
             result: Value::Null,
             error: None,
             download: false,
+            model: None,
         })),
         duration: 1.,
     };
@@ -986,6 +1021,24 @@ async fn queue_job(
     } else {
         None
     };
+    let model = if operation == Operation::Transcribe {
+        let model = requested_model(&body["model"])?;
+        studio.models.usable(model).await?;
+        Some(model)
+    } else {
+        None
+    };
+    // Refused instead of queued: waiting would also hold one of the slots below.
+    let heavy = if model.is_some_and(|model| model != ModelId::Base) {
+        Some(studio.heavy.clone().try_acquire_owned().map_err(|_| {
+            error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Ya hay una transcripción con un modelo grande en curso. Espera a que termine o usa Whisper Base.",
+            )
+        })?)
+    } else {
+        None
+    };
     let permit = studio.processing.clone().try_acquire_owned().map_err(|_| {
         error(
             StatusCode::TOO_MANY_REQUESTS,
@@ -1005,6 +1058,7 @@ async fn queue_job(
             result: Value::Null,
             error: None,
             download: false,
+            model,
         })),
         duration: media.duration,
     };
@@ -1024,17 +1078,25 @@ async fn queue_job(
     studio.jobs.write().await.insert(id.clone(), job.clone());
     drop(guard);
     tokio::spawn(async move {
-        let _permit = permit;
         let result = async {
-            if operation == Operation::Transcribe {
+            if let Some(model) = model {
                 let language = body["language"]
                     .as_str()
                     .filter(|s| ["auto", "es", "en", "pt", "fr", "it", "de"].contains(s))
                     .unwrap_or("auto");
+                job.control.label("Comprobando el modelo…").await;
+                let lease = studio.models.acquire(model, &job.control.cancel).await?;
                 Ok(serde_json::to_value(
                     studio
                         .runtime
-                        .transcribe(&media, &source, &job.directory, language, &job.control)
+                        .transcribe(
+                            &media,
+                            &source,
+                            &job.directory,
+                            language,
+                            &lease,
+                            &job.control,
+                        )
                         .await?,
                 )?)
             } else if operation == Operation::Export {
@@ -1078,6 +1140,8 @@ async fn queue_job(
             }
         }
         .await;
+        // Before announcing the end, so that trying again at once finds them free.
+        drop((heavy, permit));
         let mut view = job.control.view.write().await;
         let mut orphan = None;
         if job.control.cancel.is_cancelled() {
@@ -1116,6 +1180,21 @@ async fn queue_job(
         }
     });
     Ok((StatusCode::ACCEPTED, Json(json!({"id":id}))).into_response())
+}
+
+/// Requests that name no model, like those of earlier versions, use Base.
+fn requested_model(value: &Value) -> ApiResult<ModelId> {
+    if value.is_null() {
+        return Ok(ModelId::Base);
+    }
+    match value.as_str().and_then(ModelId::parse) {
+        Some(ModelId::Parakeet) => Err(error(StatusCode::UNPROCESSABLE_ENTITY, models::NOT_USABLE)),
+        Some(model) => Ok(model),
+        None => Err(error(
+            StatusCode::BAD_REQUEST,
+            "El modelo de transcripción no es válido.",
+        )),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1739,6 +1818,7 @@ mod tests {
                 result: Value::Null,
                 error: None,
                 download: false,
+                model: None,
             })),
             duration: 1.,
         };
@@ -1855,5 +1935,373 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         studio.shutdown.cancel();
+    }
+
+    /// A studio whose FFmpeg and Whisper are `examples/fake_engine.rs`.
+    struct Bench {
+        temp: tempfile::TempDir,
+        studio: Arc<Studio>,
+    }
+
+    impl Bench {
+        async fn new() -> Self {
+            // As in the profile of a user whose name has an accent.
+            let temp = tempfile::Builder::new().prefix("ñ").tempdir().unwrap();
+            let config = Config {
+                storage: temp.path().join("data"),
+                runtime: temp.path().join("runtime"),
+            };
+            let shutdown = CancellationToken::new();
+            let models = crate::models::tests::installed_turbo(
+                config.storage.join("models"),
+                &config.runtime,
+                shutdown.clone(),
+            );
+            let studio =
+                Studio::with_models(config, "127.0.0.1:3000".into(), models, shutdown.clone())
+                    .await
+                    .unwrap();
+            let bench = Self { temp, studio };
+            let base = bench.temp.path().join("runtime/models");
+            std::fs::create_dir_all(&base).unwrap();
+            std::fs::write(base.join(models::BASE_MODEL), "base").unwrap();
+            let test = std::env::current_exe().unwrap();
+            let name = format!("examples/fake_engine{}", std::env::consts::EXE_SUFFIX);
+            // How deep the test program is depends on the version of Cargo.
+            let engine = test
+                .ancestors()
+                .map(|folder| folder.join(&name))
+                .find(|file| file.is_file())
+                .expect("a filtered cargo test needs cargo build --examples before");
+            std::fs::create_dir_all(bench.engine("ffmpeg").parent().unwrap()).unwrap();
+            for name in ["ffmpeg", "ffprobe", "whisper-cli"] {
+                std::fs::copy(&engine, bench.engine(name)).unwrap();
+            }
+            bench
+        }
+
+        /// The path that `Runtime` looks for in this system.
+        fn engine(&self, name: &str) -> PathBuf {
+            let os = match std::env::consts::OS {
+                "windows" => "win32",
+                "macos" => "darwin",
+                other => other,
+            };
+            let arch = match std::env::consts::ARCH {
+                "x86_64" => "x64",
+                "aarch64" => "arm64",
+                other => other,
+            };
+            self.temp
+                .path()
+                .join(format!("runtime/{os}-{arch}/{name}"))
+                .with_extension(std::env::consts::EXE_EXTENSION)
+        }
+
+        /// Leaves an order for the next executions of an engine.
+        fn order(&self, name: &str, order: &str) {
+            std::fs::write(
+                self.engine(name).with_file_name(format!("{name}.do")),
+                order,
+            )
+            .unwrap();
+        }
+
+        /// Arguments of the last recognition.
+        fn arguments(&self) -> Vec<String> {
+            let file = self
+                .engine("whisper-cli")
+                .with_file_name("whisper-cli.args");
+            let text = std::fs::read_to_string(file).unwrap();
+            text.lines().map(str::to_owned).collect()
+        }
+
+        async fn send(&self, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
+            let request = local_request(method, uri.into(), Body::from(body.to_string()));
+            let response = self.studio.router().oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            (status, serde_json::from_slice(&bytes).unwrap())
+        }
+
+        async fn transcribe(&self, project: &str, body: Value) -> (StatusCode, Value) {
+            self.send("POST", &format!("/api/projects/{project}/transcribe"), body)
+                .await
+        }
+
+        async fn start(&self, body: Value) -> String {
+            let (status, answer) = self.transcribe("demo", body).await;
+            assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+            answer["id"].as_str().unwrap().into()
+        }
+
+        async fn reach(&self, id: &str, accept: impl Fn(&Value) -> bool) -> Value {
+            for _ in 0..1000 {
+                let (_, view) = self
+                    .send("GET", &format!("/api/jobs/{id}"), json!({}))
+                    .await;
+                if accept(&view) {
+                    return view;
+                }
+                assert!(view["state"] == "running", "{view}");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("the job did not get there");
+        }
+
+        async fn finish(&self, id: &str) -> Value {
+            self.reach(id, |view| view["state"] != "running").await
+        }
+
+        async fn remove_turbo(&self) -> StatusCode {
+            self.send("DELETE", "/api/models/turbo", json!({})).await.0
+        }
+
+        /// Copies the demo as another project.
+        fn second_project(&self) -> String {
+            let id = Uuid::new_v4().to_string();
+            let data = self.temp.path().join("data");
+            let folder = data.join("projects").join(&id);
+            std::fs::create_dir_all(&folder).unwrap();
+            let demo = std::fs::read(data.join("demo/demo.json")).unwrap();
+            let mut project: Value = serde_json::from_slice(&demo).unwrap();
+            project["id"] = json!(id);
+            std::fs::write(folder.join("project.json"), project.to_string()).unwrap();
+            std::fs::copy(data.join("demo/demo.mp4"), folder.join("demo.mp4")).unwrap();
+            id
+        }
+    }
+
+    fn value_of<'a>(arguments: &'a [String], option: &str) -> &'a str {
+        let at = arguments.iter().position(|value| value == option).unwrap();
+        &arguments[at + 1]
+    }
+
+    #[tokio::test]
+    async fn transcribes_with_the_requested_model_and_base_when_none_is_named() {
+        let bench = Bench::new().await;
+        let mut uses = Vec::new();
+        for (body, model, file, language) in [
+            (json!({}), "base", models::BASE_MODEL, "auto"),
+            (
+                json!({"model":null,"language":"es"}),
+                "base",
+                models::BASE_MODEL,
+                "es",
+            ),
+            (json!({"model":"base"}), "base", models::BASE_MODEL, "auto"),
+            (
+                json!({"model":"turbo"}),
+                "turbo",
+                models::TURBO_MODEL,
+                "auto",
+            ),
+            (
+                json!({"model":"turbo","language":"pt"}),
+                "turbo",
+                models::TURBO_MODEL,
+                "pt",
+            ),
+        ] {
+            let id = bench.start(body.clone()).await;
+            let view = bench.finish(&id).await;
+            assert_eq!(view["state"], "done", "{view}");
+            assert_eq!(view["model"], model, "{body}");
+            let caption = &view["result"][0];
+            assert_eq!(caption["text"], "Hola avión");
+            assert_eq!(caption["words"][1]["text"], "avión");
+            assert_eq!(caption["words"][1]["start"], 0.5);
+            assert_eq!(caption["words"][1]["end"], 1.2);
+            let mut arguments = bench.arguments();
+            assert_eq!(value_of(&arguments, "-m"), file);
+            assert_eq!(value_of(&arguments, "-l"), language);
+            // Only the model, the language and the folder of the job change.
+            for option in ["-m", "-l", "-of", "-f"] {
+                let at = arguments.iter().position(|value| value == option).unwrap();
+                arguments.remove(at + 1);
+            }
+            uses.push(arguments);
+        }
+        assert!(uses.windows(2).all(|pair| pair[0] == pair[1]), "{uses:?}");
+        assert_eq!(bench.remove_turbo().await, StatusCode::OK);
+        bench.studio.shutdown.cancel();
+    }
+
+    #[tokio::test]
+    async fn refuses_models_that_cannot_transcribe_without_using_another() {
+        let bench = Bench::new().await;
+        for (model, expected) in [
+            (json!("otro"), StatusCode::BAD_REQUEST),
+            (json!("Turbo"), StatusCode::BAD_REQUEST),
+            (json!(1), StatusCode::BAD_REQUEST),
+            (json!("parakeet"), StatusCode::UNPROCESSABLE_ENTITY),
+        ] {
+            let (status, answer) = bench.transcribe("demo", json!({"model":model})).await;
+            assert_eq!(status, expected, "{model}");
+            assert!(answer["error"].is_string());
+        }
+        // Altered with the same size: the first use discovers it.
+        let file = bench.temp.path().join("data/models/turbo-1");
+        std::fs::write(file.join(models::TURBO_MODEL), "MODELO").unwrap();
+        let id = bench.start(json!({"model":"turbo"})).await;
+        let view = bench.finish(&id).await;
+        assert_eq!(view["state"], "failed");
+        assert!(view["error"].as_str().unwrap().contains("dañado"));
+        let (status, answer) = bench.transcribe("demo", json!({"model":"turbo"})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(answer["error"].as_str().unwrap().contains("dañado"));
+
+        assert_eq!(bench.remove_turbo().await, StatusCode::OK);
+        let (status, answer) = bench.transcribe("demo", json!({"model":"turbo"})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(answer["error"]
+            .as_str()
+            .unwrap()
+            .contains("no está instalado"));
+        assert!(!bench
+            .engine("ffmpeg")
+            .with_file_name("ffmpeg.args")
+            .exists());
+        let id = bench.start(json!({})).await;
+        assert_eq!(bench.finish(&id).await["state"], "done");
+        bench.studio.shutdown.cancel();
+    }
+
+    #[tokio::test]
+    async fn cancelling_turbo_at_any_stage_ends_its_process_and_leaves_base_ready() {
+        let bench = Bench::new().await;
+        let editor = "/api/projects/demo/editor";
+        let before = bench.send("GET", editor, json!({})).await.1;
+        for (stage, engine) in [
+            ("Comprobando el modelo…", None),
+            ("Preparando el audio…", Some("ffmpeg")),
+            (
+                "Reconociendo la voz con Whisper Turbo…",
+                Some("whisper-cli"),
+            ),
+        ] {
+            let release = match engine {
+                Some(name) => {
+                    bench.order(name, "wait");
+                    None
+                }
+                None => Some(crate::models::tests::hold_checks(&bench.studio.models)),
+            };
+            let id = bench.start(json!({"model":"turbo"})).await;
+            bench.reach(&id, |view| view["label"] == stage).await;
+            if let Some(name) = engine {
+                let started = bench.engine(name).with_file_name(format!("{name}.args"));
+                until(|| started.exists()).await;
+                if name == "whisper-cli" {
+                    // Unknown until the process reports it.
+                    bench.reach(&id, |view| view["progress"] == 40.).await;
+                }
+            } else {
+                // The use is taken by another thread, just after the label.
+                for _ in 0..200 {
+                    if bench.studio.models.view().await.unwrap().models[1].in_use {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+            assert_eq!(bench.remove_turbo().await, StatusCode::CONFLICT, "{stage}");
+            bench
+                .send("DELETE", &format!("/api/jobs/{id}"), json!({}))
+                .await;
+            let view = bench.finish(&id).await;
+            assert_eq!(view["state"], "cancelled", "{stage}");
+            assert_eq!(view["model"], "turbo");
+            if let Some(name) = engine {
+                // Windows does not delete the program of a running process.
+                let copy = bench.temp.path().join("copy");
+                std::fs::copy(bench.engine(name), &copy).unwrap();
+                std::fs::remove_file(bench.engine(name)).unwrap();
+                std::fs::rename(copy, bench.engine(name)).unwrap();
+                bench.order(name, "");
+            }
+            let id = bench.start(json!({})).await;
+            let view = bench.finish(&id).await;
+            assert_eq!(
+                (&view["state"], &view["model"]),
+                (&json!("done"), &json!("base"))
+            );
+            // Until here another package was being checked.
+            if let Some(release) = release {
+                release();
+            }
+        }
+        assert_eq!(bench.send("GET", editor, json!({})).await.1, before);
+        assert_eq!(bench.remove_turbo().await, StatusCode::OK);
+        bench.studio.shutdown.cancel();
+    }
+
+    #[tokio::test]
+    async fn a_failed_turbo_reports_why_and_leaves_base_ready() {
+        let bench = Bench::new().await;
+        let editor = "/api/projects/demo/editor";
+        let before = bench.send("GET", editor, json!({})).await.1;
+        bench.order("whisper-cli", "fail");
+        let id = bench.start(json!({"model":"turbo"})).await;
+        let view = bench.finish(&id).await;
+        assert_eq!(view["state"], "failed");
+        assert!(view["error"].as_str().unwrap().contains("sin memoria"));
+        bench.order("whisper-cli", "");
+        let id = bench.start(json!({"model":"base"})).await;
+        assert_eq!(bench.finish(&id).await["state"], "done");
+        assert_eq!(bench.send("GET", editor, json!({})).await.1, before);
+        assert_eq!(bench.remove_turbo().await, StatusCode::OK);
+        bench.studio.shutdown.cancel();
+    }
+
+    #[tokio::test]
+    async fn closing_ends_the_conversion_of_an_import() {
+        let bench = Bench::new().await;
+        bench.order("ffmpeg", "wait");
+        let import = tokio::spawn(bench.studio.router().oneshot(local_request(
+            "POST",
+            format!("/api/projects?name=A.webm&importId={}", Uuid::new_v4()),
+            Body::from("video"),
+        )));
+        let started = bench.engine("ffmpeg").with_file_name("ffmpeg.args");
+        until(|| started.exists()).await;
+        bench.studio.stop().await;
+        // Windows does not delete the program of a running process.
+        std::fs::remove_file(bench.engine("ffmpeg")).unwrap();
+        let projects = bench.temp.path().join("data/projects");
+        assert_eq!(std::fs::read_dir(projects).unwrap().count(), 0);
+        let response = import.await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn only_one_large_model_works_at_a_time_and_closing_ends_it() {
+        let bench = Bench::new().await;
+        let other = bench.second_project();
+        bench.order("whisper-cli", "wait");
+        let turbo = bench.start(json!({"model":"turbo"})).await;
+        bench.reach(&turbo, |view| view["progress"] == 40.).await;
+        let (status, answer) = bench.transcribe(&other, json!({"model":"turbo"})).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert!(answer["error"].as_str().unwrap().contains("modelo grande"));
+        // Base keeps its place.
+        bench.order("whisper-cli", "");
+        let (status, answer) = bench.transcribe(&other, json!({})).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+        bench.finish(answer["id"].as_str().unwrap()).await;
+
+        // Trying again as soon as the cancellation is known is never refused.
+        bench.order("whisper-cli", "wait");
+        bench
+            .send("DELETE", &format!("/api/jobs/{turbo}"), json!({}))
+            .await;
+        bench.finish(&turbo).await;
+        let again = bench.start(json!({"model":"turbo"})).await;
+        bench.reach(&again, |view| view["progress"] == 40.).await;
+        bench.studio.stop().await;
+        assert_eq!(bench.finish(&again).await["state"], "cancelled");
+        assert!(std::fs::remove_file(bench.engine("whisper-cli")).is_ok());
     }
 }

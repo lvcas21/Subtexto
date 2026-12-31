@@ -1,11 +1,14 @@
 use crate::captions::{self, Caption, Style};
+use crate::models::{self, Lease, ModelId};
 use crate::silence::{self, Plan, Settings};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    future::Future,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 use tokio::{
     fs,
@@ -49,6 +52,9 @@ pub struct JobView {
     pub result: Value,
     pub error: Option<String>,
     pub download: bool,
+    /// Only in transcriptions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelId>,
 }
 
 #[derive(Clone)]
@@ -68,6 +74,24 @@ impl Control {
         let mut view = self.view.write().await;
         view.label = value.into();
         view.progress = None;
+    }
+
+    /// Adds the minutes elapsed to the label of a process that can go a long time
+    /// without reporting progress.
+    async fn timed<T>(&self, label: &str, work: impl Future<Output = T>) -> T {
+        const MINUTE: Duration = Duration::from_secs(60);
+        self.stage(label).await;
+        let started = tokio::time::Instant::now();
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+                result = &mut work => return result,
+                _ = tokio::time::sleep(MINUTE) => {
+                    let minutes = started.elapsed().as_secs() / 60;
+                    self.label(&format!("{label} ({minutes} min)")).await;
+                }
+            }
+        }
     }
 }
 
@@ -545,22 +569,57 @@ impl Runtime {
         Ok(json!({ "waveform": waveform, "hasSprite": sprite.is_file(), "spriteCount": 12 }))
     }
 
+    /// Recognizes the speech with the engine of the leased model. Every process that
+    /// reads its files has ended when this returns, also after a cancellation.
     pub async fn transcribe(
         &self,
         media: &Media,
         source: &Path,
         directory: &Path,
         language: &str,
+        lease: &Lease,
         control: &Control,
     ) -> Result<Vec<Caption>> {
+        match lease.id() {
+            ModelId::Base => {
+                let model = std::env::var_os("SUBTEXTO_MODEL")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| lease.path(models::BASE_MODEL));
+                if !model.is_file() {
+                    bail!("No se encontró el modelo de voz en runtime/models.")
+                }
+                let audio = self.speech(media, source, directory, control).await?;
+                control.label("Reconociendo la voz…").await;
+                control.view.write().await.progress = Some(2.);
+                self.whisper(&model, &audio, media, directory, language, control)
+                    .await
+            }
+            ModelId::Turbo => {
+                let model = lease.path(models::TURBO_MODEL);
+                let audio = self.speech(media, source, directory, control).await?;
+                // Whisper only reports progress after each 30 seconds of audio, and
+                // without a graphics card that can take several minutes.
+                control
+                    .timed(
+                        "Reconociendo la voz con Whisper Turbo…",
+                        self.whisper(&model, &audio, media, directory, language, control),
+                    )
+                    .await
+            }
+            ModelId::Parakeet => bail!(models::NOT_USABLE),
+        }
+    }
+
+    /// Mono audio at 16 kHz, the input of every engine.
+    async fn speech(
+        &self,
+        media: &Media,
+        source: &Path,
+        directory: &Path,
+        control: &Control,
+    ) -> Result<PathBuf> {
         if !media.has_audio {
             bail!("Este video no tiene una pista de audio.")
-        }
-        let model = std::env::var_os("SUBTEXTO_MODEL")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| self.root.join("models/ggml-base-q5_1.bin"));
-        if !model.is_file() {
-            bail!("No se encontró el modelo de voz en runtime/models.")
         }
         let audio = directory.join("speech.wav");
         control.label("Preparando el audio…").await;
@@ -589,9 +648,25 @@ impl Runtime {
             Some(control),
         )
         .await?;
-        control.label("Reconociendo la voz…").await;
-        control.view.write().await.progress = Some(2.);
+        Ok(audio)
+    }
+
+    async fn whisper(
+        &self,
+        model: &Path,
+        audio: &Path,
+        media: &Media,
+        directory: &Path,
+        language: &str,
+        control: &Control,
+    ) -> Result<Vec<Caption>> {
         let output = directory.join("transcript");
+        // Whisper copies this path to its file without using UTF-8, so a folder with an
+        // accent would damage it. From its folder, the name of the model is enough.
+        let (Some(folder), Some(name)) = (model.parent(), model.file_name()) else {
+            bail!("No se encontró el modelo de voz.")
+        };
+        let folder = std::path::absolute(folder.join("."))?;
         let threads = std::thread::available_parallelism()
             .map(|n| n.get().saturating_sub(1).clamp(1, 6))
             .unwrap_or(1)
@@ -600,7 +675,7 @@ impl Runtime {
             "whisper-cli",
             &strings(&[
                 "-m",
-                &model.to_string_lossy(),
+                &name.to_string_lossy(),
                 "-l",
                 language,
                 "-ng",
@@ -616,12 +691,12 @@ impl Runtime {
                 "-f",
                 &audio.to_string_lossy(),
             ]),
-            None,
+            Some(&folder),
             Some(control),
         )
         .await?;
         captions::read_whisper(
-            &serde_json::from_slice(&fs::read(directory.join("transcript.json")).await?)?,
+            &fs::read(directory.join("transcript.json")).await?,
             media.duration,
         )
     }
@@ -717,6 +792,35 @@ fn input_args(media: &Media, source: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn long_stages_show_the_minutes_elapsed() {
+        let control = Control {
+            cancel: CancellationToken::new(),
+            view: Arc::new(RwLock::new(JobView {
+                project_id: String::new(),
+                state: "running".into(),
+                label: String::new(),
+                progress: Some(50.),
+                result: Value::Null,
+                error: None,
+                download: false,
+                model: None,
+            })),
+            duration: 1.,
+        };
+        let view = control.view.clone();
+        let work = async {
+            assert_eq!(view.read().await.label, "Reconociendo…");
+            assert_eq!(view.read().await.progress, None);
+            tokio::time::sleep(Duration::from_secs(150)).await;
+            view.read().await.label.clone()
+        };
+        assert_eq!(
+            control.timed("Reconociendo…", work).await,
+            "Reconociendo… (2 min)"
+        );
+    }
 
     #[test]
     fn process_errors_omit_progress_reports() {

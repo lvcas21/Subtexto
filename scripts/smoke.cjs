@@ -61,6 +61,7 @@ async function main() {
   const recognized = await wait(transcription.id);
   assert.equal(recognized.projectId,project.id);
   assert.equal(recognized.state,'done',recognized.error);
+  assert.equal(recognized.model,'base');
   assert(Array.isArray(recognized.result) && recognized.result.length>0);
   assert(recognized.result.every(c=>c.start>=0 && c.end>c.start && c.end<=project.duration && c.text));
   assert(recognized.result.some(c=>Array.isArray(c.words) && c.words.length>0),'Whisper debe entregar tiempos de palabras');

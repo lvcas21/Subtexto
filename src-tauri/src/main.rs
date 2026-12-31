@@ -41,8 +41,7 @@ fn main() {
                 tauri::async_runtime::block_on(server::Studio::new(config, address.to_string()))?;
             let router = studio.router();
             if test_profile.is_some() { eprintln!("Subtexto desktop test: backend ready"); }
-            let shutdown = studio.shutdown.clone();
-            let signal = shutdown.clone();
+            let signal = studio.shutdown.clone();
             let task = tauri::async_runtime::spawn(async move {
                 if let Err(error) = axum_serve(listener, router, signal).await {
                     eprintln!("Servidor Subtexto: {error}");
@@ -50,7 +49,6 @@ fn main() {
             });
             app.manage(ServerState {
                 studio,
-                shutdown,
                 task: Mutex::new(Some(task)),
             });
             let origin = format!("http://{address}");
@@ -73,7 +71,7 @@ fn main() {
     application.run(|handle, event| {
         if let tauri::RunEvent::Exit = event {
             let state = handle.state::<ServerState>();
-            state.shutdown.cancel();
+            tauri::async_runtime::block_on(state.studio.stop());
             let task = state.task.lock().unwrap().take();
             if let Some(task) = task {
                 task.abort();
@@ -84,7 +82,6 @@ fn main() {
 
 struct ServerState {
     studio: std::sync::Arc<server::Studio>,
-    shutdown: subtexto_core::server::ShutdownToken,
     task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 
